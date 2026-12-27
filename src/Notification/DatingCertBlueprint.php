@@ -3,10 +3,11 @@
 namespace Hooey\DatingCert\Notification;
 
 use Flarum\Database\AbstractModel;
+use Flarum\Notification\AlertableInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\User\User;
 
-class DatingCertBlueprint implements BlueprintInterface
+class DatingCertBlueprint implements BlueprintInterface, AlertableInterface
 {
     public function __construct(
         public User $user,
