@@ -2,6 +2,7 @@
 
 namespace Hooey\DatingCert\Notification;
 
+use Flarum\Database\AbstractModel;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\User\User;
 
@@ -15,17 +16,17 @@ class DatingCertBlueprint implements BlueprintInterface
     ) {
     }
 
-    public function getSubject()
+    public function getSubject(): ?AbstractModel
     {
         return $this->user;
     }
 
-    public function getFromUser()
+    public function getFromUser(): ?User
     {
         return $this->fromUser;
     }
 
-    public function getData()
+    public function getData(): mixed
     {
         return [
             'status' => $this->status,
@@ -33,8 +34,12 @@ class DatingCertBlueprint implements BlueprintInterface
         ];
     }
 
-    public static function getType()
+    public static function getType(): string
     {
         return 'datingCert';
+    }
+    public static function getSubjectModel(): string
+    {
+        return User::class;
     }
 }
