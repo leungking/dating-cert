@@ -365,6 +365,18 @@
           var Notification = notifMod && (notifMod.default || notifMod);
           if (Notification && flarumApp.notificationComponents) {
             class DatingCertNotification extends Notification {
+              // System notification avatar: teal circle + white bell,
+              // never the applicant/admin user avatar.
+              view(vnode) {
+                var v = Notification.prototype.view ? Notification.prototype.view.call(this, vnode) : null;
+                if (v && v.attrs) {
+                  v.attrs.avatar = window.m('span.Avatar.SystemNotificationAvatar', {
+                    title: '系统通知', 'aria-label': '系统通知',
+                    style: 'background:linear-gradient(135deg,#0e7c86,#0a5c66);color:#fff;',
+                  }, window.m('i.fas.fa-bell', { 'aria-hidden': 'true' }));
+                }
+                return v;
+              }
               icon() { return 'fas fa-heart'; }
               href() { return '/dating-cert'; }
               content() {

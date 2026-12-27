@@ -31,7 +31,7 @@ async function scenario(me, mineItems) {
   };
   w.m = (tag, attrs, children) => ({ tag, attrs, children });
   class Component { constructor() { this.attrs = {}; } }
-  class Notification extends Component {}
+  class Notification extends Component { view() { return { tag: 'x', attrs: { avatar: 'USER-AVATAR' } }; } }
   class NotificationGrid extends Component {}
   class SessionDropdown extends Component { items() {} }
   const gridFns = [];
@@ -79,6 +79,11 @@ const baseMe = {
     check(`notification ${status} renders`, String(out).includes(text) && href === '/dating-cert');
     check(`notification ${status} excerpt`, status === 'pending' ? ex.includes('张三') : ex === '理由X');
   }
+  const nv = new Notif(); nv.attrs = { notification: { content: () => ({ status: 'rejected' }) } };
+  const nview = nv.view({});
+  check('system avatar replaces user avatar', nview.attrs.avatar.tag.includes('SystemNotificationAvatar')
+    && nview.attrs.avatar.attrs.style.includes('#0e7c86')
+    && nview.attrs.avatar.children.tag.includes('fa-bell'));
   check('notification grid type registered', s.gridFns.length === 1);
 
   // Apply form: material first + required, exact one-line copy, no statement box.
