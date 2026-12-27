@@ -30,13 +30,19 @@ const data = {
       material_size: 2048, created_at: '2026-12-28 00:59:00'
     },
     {
+      id: 4, cert_id: 1, user_id: 5, display_name: '赵六', action: 'partnered',
+      status: 'partnered', apply_type: 'partnered', reviewer_name: '管理员甲', review_note: null,
+      material_status: 'none', material_original_name: null,
+      material_size: null, created_at: '2026-12-28 03:00:00'
+    },
+    {
       id: 1, cert_id: 1, user_id: 4, display_name: '王五', action: 'rejected',
       status: 'rejected', reviewer_name: '管理员甲', review_note: '材料看不清',
       material_status: 'deleted', material_original_name: null,
       material_size: null, created_at: '2026-12-27 23:00:00'
     }
   ],
-  counts: { all: 3, pending: 1, approved: 1, rejected: 1, revoked: 0 },
+  counts: { all: 4, pending: 1, approved: 1, rejected: 1, revoked: 0, partnered: 1 },
   filter: 'all'
 };
 
@@ -77,11 +83,12 @@ const data = {
 
   let text = JSON.stringify(page.content());
   check('records tab is default', text.includes('申请审核记录'));
-  check('filter buttons with counts', text.includes('全部（3）') && text.includes('待审核（1）') && text.includes('已撤销（0）'));
+  check('filter buttons with counts', text.includes('全部（4）') && text.includes('待审核（1）') && text.includes('已撤销（0）') && text.includes('已脱单（1）'));
   check('pending record row', text.includes('李四') && text.includes('提交申请') && text.includes('待审核'));
   check('material uploaded + view link', text.includes('已上传，待审核') && text.includes('/api/hooey/dating-cert/admin/1/material'));
   check('approved record reviewer + material deleted', text.includes('审核通过') && text.includes('管理员甲') && text.includes('已删除'));
   check('rejected reason shown', text.includes('材料看不清'));
+  check('partnered record shown', text.includes('赵六') && text.includes('确认脱单') && text.includes('申请类型'));
 
   page.setFilter('rejected');
   await sleep(20);

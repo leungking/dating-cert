@@ -14,6 +14,7 @@ class DatingCertBlueprint implements BlueprintInterface, AlertableInterface
         public string $status,
         public ?string $note = null,
         public ?User $fromUser = null,
+        public string $applyType = 'single',
     ) {
     }
 
@@ -33,6 +34,7 @@ class DatingCertBlueprint implements BlueprintInterface, AlertableInterface
             'status' => $this->status,
             'note' => $this->note,
             'applicant_name' => $this->user->display_name,
+            'apply_type' => $this->applyType,
         ];
     }
 

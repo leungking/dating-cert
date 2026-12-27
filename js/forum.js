@@ -22,7 +22,8 @@
         return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
       });
   }
-  var STATUS = { pending: '待审核', approved: '已通过', rejected: '已驳回', revoked: '已撤销' };
+  var STATUS = { pending: '待审核', approved: '已通过', rejected: '已驳回', revoked: '已撤销', partnered: '已脱单' };
+  var APPLY_TYPE = { single: '单身', partnered: '已脱单' };
   var CSS = '.dc-wrap{max-width:760px;margin:0 auto;padding:16px}'
     + '.dc-card{border:1px solid var(--control-bg,#e3e8ea);border-radius:10px;padding:16px;margin:0 0 14px;background:var(--body-bg,#fff);color:var(--text-color,#222)}'
     + '.dc-card h2{margin:0 0 8px;font-size:20px}.dc-card h3{margin:0 0 8px}'
@@ -58,12 +59,31 @@
       var appRow = d.application;
       var html = '<div class="dc-card"><h2>单身认证</h2>'
         + '<p class="dc-note">单身姻缘板块仅认证住户并通过单身认证的邻居可见、可发帖。</p>';
-      if (d.is_single_certified && appRow && appRow.status === 'approved') {
+      var applyForm = function (buttonText, partneredEnabled) {
+        return '<p class="dc-note" id="dc-material-note">婚姻证明材料（必填）：遮住身份证号、结婚证号，只留姓名、婚姻状态、日期。</p>'
+          + '<p><input type="file" id="dc-material" accept="image/jpeg,image/png,image/webp" required></p>'
+          + '<p><label>当前状态 <select class="dc-input" id="dc-apply-type">'
+          + '<option value="single" selected>单身</option>'
+          + '<option value="partnered"' + (partneredEnabled ? '' : ' disabled') + '>已脱单</option>'
+          + '</select></label></p>'
+          + '<p class="dc-note" id="dc-type-hint" style="display:none">已脱单可不传材料。审核通过后，你的单身姻缘帖对他人隐藏，你仍可看自己的帖子，不能看他人帖子、发帖或回复。</p>'
+          + '<p><button class="dc-btn dc-btn-primary" id="dc-apply">' + buttonText + '</button></p>'
+          + '<div class="dc-msg" id="dc-msg"></div>';
+      };
+      if (appRow && appRow.status === 'pending') {
+        var pendingPartnered = appRow.apply_type === 'partnered';
+        html += '<p><span class="dc-badge">待审核</span> '
+          + (pendingPartnered ? '已脱单申请已提交，等待管理员审核，结果会站内通知你。审核通过前仍可正常使用单身姻缘板块。'
+            : '申请已提交，等待管理员审核，结果会站内通知你。') + '</p>';
+        if (appRow.has_material) html += '<p class="dc-note">已上传婚姻证明材料，审核后自动删除。</p>';
+      } else if (d.is_single_certified && appRow && appRow.status === 'approved') {
         html += '<p><span class="dc-badge">已通过</span> 你可以进入 <a href="/t/' + esc(d.tag_slug || 'dating') + '">单身姻缘</a> 板块。</p>';
         if (appRow.material_deleted_at) html += '<p class="dc-note">审核材料已删除。</p>';
-      } else if (appRow && appRow.status === 'pending') {
-        html += '<p><span class="dc-badge">待审核</span> 申请已提交，等待管理员审核，结果会站内通知你。</p>';
-        if (appRow.has_material) html += '<p class="dc-note">已上传婚姻证明材料，审核后自动删除。</p>';
+        if (appRow.review_note) html += '<p class="dc-note">审核备注：' + esc(appRow.review_note) + '</p>';
+        html += applyForm('提交申请', true);
+      } else if (appRow && appRow.status === 'partnered') {
+        html += '<p><span class="dc-badge">已脱单</span> 你的单身姻缘帖已对他人隐藏，你仍可查看自己的帖子；不能看他人帖子、发帖或回复。</p>';
+        html += applyForm('重新申请单身认证', false);
       } else {
         if (appRow && (appRow.status === 'rejected' || appRow.status === 'revoked')) {
           html += '<p><span class="dc-badge">' + STATUS[appRow.status] + '</span>'
@@ -72,10 +92,7 @@
         if (d.require_resident && !d.is_certified_resident) {
           html += '<p>需先完成房屋认证（认证住户）后才能申请。去 <a href="/my-houses">我的房屋</a> 查看认证状态。</p>';
         } else {
-          html += '<p class="dc-note">婚姻证明材料（必填）：遮住身份证号、结婚证号，只留姓名、婚姻状态、日期。</p>'
-            + '<p><input type="file" id="dc-material" accept="image/jpeg,image/png,image/webp" required></p>';
-          html += '<p><button class="dc-btn dc-btn-primary" id="dc-apply">' + (appRow ? '重新申请' : '提交申请') + '</button></p>'
-            + '<div class="dc-msg" id="dc-msg"></div>';
+          html += applyForm(appRow ? '重新申请' : '提交申请', false);
         }
       }
       html += '</div>';
@@ -89,18 +106,34 @@
       }
       wrap.innerHTML = html;
 
+      var typeSelect = root.querySelector('#dc-apply-type');
+      if (typeSelect) {
+        typeSelect.onchange = function () {
+          var partnered = typeSelect.value === 'partnered';
+          var fileInput = root.querySelector('#dc-material');
+          if (fileInput) fileInput.required = !partnered;
+          var note = root.querySelector('#dc-material-note');
+          if (note) note.textContent = partnered
+            ? '婚姻证明材料（选填）：遮住身份证号、结婚证号，只留姓名、婚姻状态、日期。'
+            : '婚姻证明材料（必填）：遮住身份证号、结婚证号，只留姓名、婚姻状态、日期。';
+          var hint = root.querySelector('#dc-type-hint');
+          if (hint) hint.style.display = partnered ? '' : 'none';
+        };
+      }
       var applyBtn = root.querySelector('#dc-apply');
       if (applyBtn) {
         applyBtn.onclick = function () {
+          var applyType = typeSelect ? typeSelect.value : 'single';
           var fileInput = root.querySelector('#dc-material');
           var file = fileInput && fileInput.files && fileInput.files[0];
-          if (!file) {
+          if (!file && applyType === 'single') {
             root.querySelector('#dc-msg').textContent = '请上传婚姻证明材料。';
             return;
           }
           applyBtn.disabled = true;
           var fd = new FormData();
-          fd.append('material', file);
+          fd.append('apply_type', applyType);
+          if (file) fd.append('material', file);
           var send = apiForm('/api/hooey/dating-cert/apply', fd);
           send.then(function (r) {
             if (r.ok) { renderPage(root); return; }
@@ -114,6 +147,7 @@
               : detail === 'material_type_invalid' ? '材料只支持 JPG/PNG/WebP 图片。'
               : detail === 'material_required' ? '请上传婚姻证明材料。'
               : detail === 'material_upload_failed' ? '材料上传失败，请重试。'
+              : detail === 'partnered_requires_single' ? '已脱单仅限已通过单身认证的邻居申请。'
               : '提交失败，请重试。';
           });
         };
@@ -174,13 +208,14 @@
       box.innerHTML = list.map(function (a) {
         var actions = '';
         if (a.status === 'pending') {
-          actions = '<button class="dc-btn dc-btn-primary" data-act="approve" data-id="' + a.id + '">通过</button>'
+          actions = '<button class="dc-btn dc-btn-primary" data-act="approve" data-id="' + a.id + '">' + (a.apply_type === 'partnered' ? '确认脱单' : '通过') + '</button>'
             + '<button class="dc-btn" data-act="reject" data-id="' + a.id + '">驳回</button>';
         } else if (a.status === 'approved') {
           actions = '<button class="dc-btn" data-act="revoke" data-id="' + a.id + '">撤销</button>';
         }
         return '<div class="dc-row"><strong>' + esc(a.display_name) + '</strong>'
           + '<span class="dc-badge">' + (STATUS[a.status] || a.status) + '</span>'
+          + '<span class="dc-note">' + (APPLY_TYPE[a.apply_type] || '单身') + '</span>'
           + (a.is_certified_resident ? '<span class="dc-note">认证住户</span>' : '<span class="dc-note">未认证住户</span>')
           + '<span class="dc-spacer"></span>' + actions
           + (a.has_material
@@ -381,8 +416,10 @@
               href() { return '/dating-cert'; }
               content() {
                 var data = this.attrs.notification.content() || {};
-                return data.status === 'pending' ? '单身认证申请待审核'
+                return data.status === 'pending' ? (data.apply_type === 'partnered' ? '已脱单申请待审核' : '单身认证申请待审核')
                   : data.status === 'approved' ? '单身认证已通过，可以进入单身姻缘板块了'
+                  : data.status === 'partnered' ? '已脱单，单身姻缘帖已对他人隐藏'
+                  : data.status === 'partnered_rejected' ? '已脱单申请被驳回，单身认证保留'
                   : data.status === 'rejected' ? '单身认证申请被驳回'
                   : data.status === 'revoked' ? '单身认证已被撤销'
                   : '单身认证状态更新';

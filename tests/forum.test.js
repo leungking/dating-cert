@@ -71,7 +71,7 @@ const baseMe = {
   let s = await scenario(baseMe, []);
   const Notif = s.app.notificationComponents.datingCert;
   check('datingCert notification component registered', !!Notif);
-  for (const [status, text] of [['pending', '待审核'], ['approved', '已通过'], ['rejected', '被驳回'], ['revoked', '被撤销']]) {
+  for (const [status, text] of [['pending', '待审核'], ['approved', '已通过'], ['rejected', '被驳回'], ['revoked', '被撤销'], ['partnered', '已脱单'], ['partnered_rejected', '已脱单申请被驳回']]) {
     const n = new Notif();
     n.attrs = { notification: { content: () => ({ status, note: '理由X', applicant_name: '张三' }) } };
     let out = '', ex = '', href = '';
@@ -92,6 +92,9 @@ const baseMe = {
   check('no statement textarea', !html.includes('dc-statement') && !html.includes('申请说明'));
   check('file input required', /id="dc-material"[^>]*required/.test(html));
   check('material before submit button', html.indexOf('dc-material') < html.indexOf('dc-apply'));
+  check('status select below material, single default', html.indexOf('dc-material') < html.indexOf('dc-apply-type')
+    && html.includes('当前状态') && /value="single" selected/.test(html) && html.includes('已脱单'));
+  check('partnered option disabled before approval', /value="partnered" disabled/.test(html));
   // Submit without file: blocked client-side, no apply call.
   s.w.document.getElementById('dc-apply').click();
   await sleep(30);
@@ -106,6 +109,38 @@ const baseMe = {
   s = await scenario(baseMe, [{ discussion_id: 9, slug: 'x', title: '帖一', visibility: 'certified', show_contact: false, contact: '' }]);
   const card2 = s.w.document.getElementById('dc-privacy-card');
   check('privacy card shown with post', !!card2 && card2.style.display !== 'none' && s.html().includes('帖一'));
+
+  // Approved member: partnered option enabled; choosing it makes
+  // material optional and shows the consequence hint.
+  const approvedMe = Object.assign({}, baseMe, {
+    is_single_certified: true,
+    application: { status: 'approved', apply_type: 'single', material_deleted_at: '2026-12-28' },
+  });
+  s = await scenario(approvedMe, []);
+  check('approved shows board entry + form', s.html().includes('已通过') && !!s.w.document.getElementById('dc-apply-type'));
+  const sel = s.w.document.getElementById('dc-apply-type');
+  check('partnered option enabled when approved', !sel.querySelector('option[value="partnered"]').disabled);
+  sel.value = 'partnered';
+  sel.dispatchEvent(new s.w.Event('change'));
+  check('partnered makes material optional + hint', !s.w.document.getElementById('dc-material').required
+    && s.w.document.getElementById('dc-material-note').textContent.includes('选填')
+    && s.w.document.getElementById('dc-type-hint').style.display !== 'none');
+  // Submit partnered without file: allowed, apply_type sent.
+  s.w.document.getElementById('dc-apply').click();
+  await sleep(30);
+  const applyCall = s.calls.find(c => c.path.includes('/apply'));
+  check('partnered submit without file sends apply_type', !!applyCall
+    && applyCall.body.get('apply_type') === 'partnered' && !applyCall.body.get('material'));
+
+  // Partnered member: own-posts notice + re-apply as single.
+  const partneredMe = Object.assign({}, baseMe, {
+    is_partnered: true,
+    application: { status: 'partnered', apply_type: 'partnered' },
+  });
+  s = await scenario(partneredMe, [{ discussion_id: 7, slug: 'y', title: '我的帖', visibility: 'certified', show_contact: false, contact: '' }]);
+  check('partnered notice + reapply single', s.html().includes('已脱单')
+    && s.html().includes('仍可查看自己的帖子') && s.html().includes('重新申请单身认证')
+    && s.html().includes('我的帖'));
 
   console.log(failures ? `\n${failures} FAILURES` : '\nALL OK');
   process.exit(failures ? 1 : 0);

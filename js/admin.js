@@ -10,13 +10,16 @@
     pending: '待审核',
     approved: '已通过',
     rejected: '已驳回',
-    revoked: '已撤销'
+    revoked: '已撤销',
+    partnered: '已脱单'
   };
+  var APPLY_TYPE = { single: '单身', partnered: '已脱单' };
   var ACTION = {
     apply: '提交申请',
     approved: '审核通过',
     rejected: '审核驳回',
-    revoked: '撤销认证'
+    revoked: '撤销认证',
+    partnered: '确认脱单'
   };
   var MATERIAL = {
     uploaded: '已上传，待审核',
@@ -28,7 +31,8 @@
     ['pending', '待审核'],
     ['approved', '已通过'],
     ['rejected', '已驳回'],
-    ['revoked', '已撤销']
+    ['revoked', '已撤销'],
+    ['partnered', '已脱单']
   ];
 
   function fmtTime(v) {
@@ -136,13 +140,14 @@
             }, f[1] + (n == null ? '' : '（' + n + '）'));
           })),
         this.table(
-          ['申请人', '记录', '状态', '时间', '审核人', '理由', '材料状态'],
+          ['申请人', '申请类型', '记录', '状态', '时间', '审核人', '理由', '材料状态'],
           this.records.map(function (r) {
             var material = (MATERIAL[r.material_status] || r.material_status || '无')
               + (r.material_original_name ? '：' + r.material_original_name : '')
               + fmtSize(r.material_size);
             return [
               r.display_name,
+              APPLY_TYPE[r.apply_type] || '单身',
               ACTION[r.action] || r.action,
               STATUS[r.status] || r.status,
               fmtTime(r.created_at),
@@ -201,10 +206,10 @@
       .registerSetting(S('enabled', 'bool', '开启单身认证', '关闭后申请与审核入口不再显示，记录保留。'))
       .registerSetting(S('tag_slug', 'text', '单身姻缘板块 slug', '默认 dating。板块权限：仅单身认证组可看可发，其余只见板块名与锁。'))
       .registerSetting(S('resident_group', 'text', '认证住户组名', '默认 认证住户。只有该组成员可申请。'))
-      .registerSetting(S('single_group', 'text', '单身认证组名', '默认 单身认证。审核通过自动加入，驳回或撤销自动移出。'))
+      .registerSetting(S('single_group', 'text', '单身认证组名', '默认 单身认证。单身审核通过自动加入；已脱单确认、驳回或撤销自动移出，姻缘帖对他人隐藏。'))
       .registerSetting(S('require_resident', 'bool', '仅认证住户可申请', '关闭后普通会员也可申请，审核通过仍需管理员确认。'))
       .registerSetting(S('privacy_enabled', 'bool', '开启单身姻缘帖隐私', '帖子默认仅认证住户可见，联系方式默认隐藏；作者可在帖内和单身认证页逐帖设置。'))
-      .registerSetting(S('material_max_mb', 'number', '材料图片大小上限（MB）', '婚姻证明材料必填。默认 5，范围 1-20。仅 JPG/PNG/WebP，仅管理员可见，审核后自动删除文件。'))
+      .registerSetting(S('material_max_mb', 'number', '材料图片大小上限（MB）', '单身申请婚姻证明材料必填，已脱单申请选填。默认 5，范围 1-20。仅 JPG/PNG/WebP，仅管理员可见，审核后自动删除文件。'))
       .registerPage(DatingCertAdminPage);
   });
 })();

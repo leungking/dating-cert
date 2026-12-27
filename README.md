@@ -3,10 +3,12 @@
 Single-status certification and dating-board privacy for a
 residents-only dating board.
 
-- Certified residents apply at `/dating-cert` with a required
-  marriage-proof image (the page asks applicants to mask
-  ID/certificate numbers first, keeping only name, marital status
-  and date). Material is
+- Certified residents apply at `/dating-cert`: below the material
+  upload they pick their current status, single (default) or
+  partnered (已脱单). Single applications require a marriage-proof
+  image (the page asks applicants to mask ID/certificate numbers
+  first, keeping only name, marital status and date); partnered
+  reports (approved members only) may omit material. Material is
   stored outside the public web root, visible to admins only through
   an authenticated endpoint, and the file is deleted on
   approve/reject/revoke — only review metadata is kept.
@@ -14,10 +16,20 @@ residents-only dating board.
   receipt too); admins approve or reject (with a reason) on the same
   page, the applicant is notified of the result, and may re-apply
   after a rejection or revocation.
-- Approval adds the user to the single-certified group; only that
-  group (plus admins) can view, start and reply in the dating board.
+- Approval of a single application adds the user to the
+  single-certified group; only that group (plus admins) can view
+  other people's posts, start and reply in the dating board.
   Everyone else sees only the board name with a lock (via the
   locked-tags board list).
+- Single status is dynamic: an approved member who partners
+  applies as partnered; on approval they leave the group, their
+  dating discussions and replies auto-hide from everyone else
+  (admins excepted), they still view their own discussions
+  including replies, but cannot view other people's, start or
+  reply in this board only — other boards are unaffected.
+  Rejecting a partnered report restores the approved single
+  state; a partnered member may re-apply as single, and approval
+  restores group membership and post visibility.
 - Dating-board privacy lives here too: posts are visible only to
   certified residents / single-certified members / admins / the
   author unless the author sets a post public, and contact details

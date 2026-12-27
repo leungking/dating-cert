@@ -22,10 +22,15 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Single-status certification workflow.
  *
  * GET  /api/hooey/dating-cert/me                 my status + eligibility
- * POST /api/hooey/dating-cert/apply              {material} (multipart)
- *                                                certified residents only;
- *                                                marriage-proof image
- *                                                required
+ * POST /api/hooey/dating-cert/apply              {material, apply_type}
+ *                                                (multipart) certified
+ *                                                residents only;
+ *                                                apply_type single
+ *                                                (default, marriage-proof
+ *                                                image required) or
+ *                                                partnered (已脱单, only
+ *                                                for approved members,
+ *                                                material optional)
  * GET  /api/hooey/dating-cert/admin/list         admin: all applications
  * GET  /api/hooey/dating-cert/admin/records      admin: certified users +
  *                                                review history (?status=)
@@ -34,9 +39,17 @@ use Psr\Http\Server\RequestHandlerInterface;
  * POST /api/hooey/dating-cert/admin/{id}/reject  admin: {note} reject with reason
  * POST /api/hooey/dating-cert/admin/{id}/revoke  admin: {note} revoke approval
  *
- * Approval adds the user to the single-certified group, which is the
- * only group (besides admins) with view/start/reply on the dating
- * board. Rejection/revocation removes that group membership.
+ * Approval of a single application adds the user to the
+ * single-certified group, which is the only group (besides admins)
+ * with view/start/reply on the dating board. Approval of a
+ * partnered application marks the row partnered and removes the
+ * group: their dating discussions/replies auto-hide from everyone
+ * else, they still view their own discussions (with replies) but
+ * cannot view other people's, start or reply in that board only.
+ * Rejecting a partnered application restores the approved single
+ * state. Rejection/revocation of a single application removes
+ * that group membership. A partnered member may re-apply as
+ * single (material required); approval restores group + posts.
  * On apply, every admin (and the applicant, as a receipt) gets an
  * in-site notification; on every decision the applicant is notified
  * and the pending notifications are withdrawn. Applicants may
@@ -142,17 +155,17 @@ class DatingCertController implements RequestHandlerInterface
     }
 
     /** Append one apply/decision event to the review history. */
-    private function logHistory($row, string $action, ?int $reviewerId, ?string $note): void
+    private function logHistory($row, string $action, ?int $reviewerId, ?string $note, ?string $historyStatus = null): void
     {
         try {
             if (! DB::schema()->hasTable('hooey_dating_cert_history')) {
                 return;
             }
-            DB::connection()->table('hooey_dating_cert_history')->insert([
+            $fields = [
                 'cert_id' => $row ? (int) $row->id : null,
                 'user_id' => (int) $row->user_id,
                 'action' => $action,
-                'status' => $row->status,
+                'status' => $historyStatus ?? $row->status,
                 'reviewed_by' => $reviewerId,
                 'review_note' => $note,
                 'material_status' => ! empty($row->material_file ?? null)
@@ -161,7 +174,11 @@ class DatingCertController implements RequestHandlerInterface
                 'material_original_name' => $row->material_original_name ?? null,
                 'material_size' => $row->material_size ?? null,
                 'created_at' => Carbon::now(),
-            ]);
+            ];
+            if (DB::schema()->hasColumn('hooey_dating_cert_history', 'apply_type')) {
+                $fields['apply_type'] = $row->apply_type ?? 'single';
+            }
+            DB::connection()->table('hooey_dating_cert_history')->insert($fields);
         } catch (\Throwable $e) {
             // History must never block the workflow itself.
         }
@@ -195,6 +212,7 @@ class DatingCertController implements RequestHandlerInterface
             'id' => (int) $row->id,
             'user_id' => (int) $row->user_id,
             'status' => $row->status,
+            'apply_type' => $row->apply_type ?? 'single',
             'review_note' => $row->review_note,
             'reviewed_by' => isset($row->reviewed_by) && $row->reviewed_by ? (int) $row->reviewed_by : null,
             'reviewed_at' => $row->reviewed_at,
@@ -233,13 +251,13 @@ class DatingCertController implements RequestHandlerInterface
         }
     }
 
-    private function notifyPending(User $applicant): void
+    private function notifyPending(User $applicant, string $applyType = 'single'): void
     {
         $adminIds = DB::connection()->table('group_user')
             ->where('group_id', 1)->pluck('user_id')->all();
         $recipients = User::whereIn('id', array_unique([...$adminIds, $applicant->id]))->get()->all();
         $this->notifyFresh(
-            new DatingCertBlueprint($applicant, 'pending', null, $applicant),
+            new DatingCertBlueprint($applicant, 'pending', null, $applicant, $applyType),
             $recipients
         );
     }
@@ -256,13 +274,23 @@ class DatingCertController implements RequestHandlerInterface
         }
     }
 
-    private function notifyDecision(User $applicant, string $status, ?string $note, User $from): void
+    private function notifyDecision(User $applicant, string $status, ?string $note, User $from, string $applyType = 'single'): void
     {
         $this->withdrawPending($applicant);
         $this->notifyFresh(
-            new DatingCertBlueprint($applicant, $status, $note, $from),
+            new DatingCertBlueprint($applicant, $status, $note, $from, $applyType),
             [$applicant]
         );
+    }
+
+    /** Dating visibility changed: drop guest page/API caches. */
+    private function clearGuestCache(): void
+    {
+        foreach (['main-guest', 'api-guest'] as $dir) {
+            foreach (glob($this->paths->storage.'/cache/'.$dir.'/*.cache') ?: [] as $file) {
+                @unlink($file);
+            }
+        }
     }
 
     private function materialDir(): string
@@ -343,6 +371,7 @@ class DatingCertController implements RequestHandlerInterface
                 'is_admin' => $actor->isAdmin(),
                 'is_certified_resident' => $this->isCertifiedResident($actor),
                 'is_single_certified' => $actor->isAdmin() || $this->inGroup($actor, $this->singleGroupId()),
+                'is_partnered' => $row && $row->status === 'partnered',
                 'require_resident' => $this->on('require_resident'),
                 'material_required' => true,
                 'material_max_mb' => intdiv($this->materialMaxBytes(), 1024 * 1024),
@@ -357,24 +386,42 @@ class DatingCertController implements RequestHandlerInterface
             if ($this->on('require_resident') && ! $this->isCertifiedResident($actor)) {
                 return $this->error('resident_required', 403);
             }
+            $applyType = (string) Arr::get($body, 'apply_type', 'single');
+            if (! in_array($applyType, ['single', 'partnered'], true)) {
+                return $this->error('apply_type_invalid', 422);
+            }
             $row = $this->rowFor($actor->id);
             if ($row && $row->status === 'pending') {
                 return $this->error('already_pending', 409);
             }
-            if ($row && $row->status === 'approved') {
+            if ($applyType === 'partnered') {
+                // Only a currently approved single member can report
+                // having partnered. Until approval they keep the
+                // group and full board access.
+                if (! $row || $row->status !== 'approved'
+                    || ! $this->inGroup($actor, $this->singleGroupId())) {
+                    return $this->error('partnered_requires_single', 422);
+                }
+            } elseif ($row && $row->status === 'approved') {
                 return $this->error('already_approved', 409);
             }
-            // Marriage-proof material is required (no statement is
-            // accepted any more). Validate and store it before the
-            // row changes so a bad upload changes nothing.
+            // Single: marriage-proof material is required.
+            // Partnered: material is optional (a new relationship
+            // has no marriage proof to show); if supplied it is
+            // validated and stored the same way. Validate and store
+            // before the row changes so a bad upload changes nothing.
             $files = $request->getUploadedFiles();
             $file = $files['material'] ?? null;
+            $material = null;
             if (! $file || $file->getError() === UPLOAD_ERR_NO_FILE) {
-                return $this->error('material_required', 422);
-            }
-            $material = $this->storeMaterial($file);
-            if (is_string($material)) {
-                return $this->error($material, 422);
+                if ($applyType === 'single') {
+                    return $this->error('material_required', 422);
+                }
+            } else {
+                $material = $this->storeMaterial($file);
+                if (is_string($material)) {
+                    return $this->error($material, 422);
+                }
             }
             $now = Carbon::now();
             $fields = [
@@ -391,6 +438,9 @@ class DatingCertController implements RequestHandlerInterface
                 'material_deleted_at' => null,
                 'updated_at' => $now,
             ];
+            if (DB::schema()->hasColumn('hooey_dating_certs', 'apply_type')) {
+                $fields['apply_type'] = $applyType;
+            }
             if ($row) {
                 // A leftover file from a previous round (should not
                 // exist: decisions delete it) must not linger.
@@ -408,7 +458,7 @@ class DatingCertController implements RequestHandlerInterface
                     ...$fields,
                 ]);
             }
-            $this->notifyPending($actor);
+            $this->notifyPending($actor, $applyType);
             $this->logHistory($this->rowFor($actor->id), 'apply', null, null);
 
             return new JsonResponse(['application' => $this->present($this->rowFor($actor->id))]);
@@ -441,7 +491,7 @@ class DatingCertController implements RequestHandlerInterface
         if (str_ends_with($path, '/admin/records')) {
             $params = $request->getQueryParams();
             $filter = (string) ($params['status'] ?? 'all');
-            if (! in_array($filter, ['all', 'pending', 'approved', 'rejected', 'revoked'], true)) {
+            if (! in_array($filter, ['all', 'pending', 'approved', 'rejected', 'revoked', 'partnered'], true)) {
                 $filter = 'all';
             }
 
@@ -460,6 +510,7 @@ class DatingCertController implements RequestHandlerInterface
                         'display_name' => $user ? $user->display_name : ('#'.$member->user_id),
                         'joined_at' => $member->created_at ?? null,
                         'status' => $row->status ?? null,
+                        'apply_type' => $row->apply_type ?? 'single',
                         'reviewed_at' => $row->reviewed_at ?? null,
                         'reviewer_name' => $this->displayName(
                             isset($row->reviewed_by) && $row->reviewed_by ? (int) $row->reviewed_by : null
@@ -469,7 +520,7 @@ class DatingCertController implements RequestHandlerInterface
             }
 
             $records = [];
-            $counts = ['all' => 0, 'pending' => 0, 'approved' => 0, 'rejected' => 0, 'revoked' => 0];
+            $counts = ['all' => 0, 'pending' => 0, 'approved' => 0, 'rejected' => 0, 'revoked' => 0, 'partnered' => 0];
             if (DB::schema()->hasTable('hooey_dating_cert_history')) {
                 foreach ($db->table('hooey_dating_cert_history')
                     ->selectRaw('status, COUNT(*) as c')->groupBy('status')->get() as $c) {
@@ -490,6 +541,7 @@ class DatingCertController implements RequestHandlerInterface
                         'display_name' => $this->displayName((int) $h->user_id),
                         'action' => $h->action,
                         'status' => $h->status,
+                        'apply_type' => $h->apply_type ?? 'single',
                         'reviewer_name' => $this->displayName(
                             $h->reviewed_by ? (int) $h->reviewed_by : null
                         ),
@@ -542,45 +594,96 @@ class DatingCertController implements RequestHandlerInterface
         }
         $note = trim((string) Arr::get($body, 'note', ''));
         $now = Carbon::now();
+        $applyType = $row->apply_type ?? 'single';
+        $hasApplyType = DB::schema()->hasColumn('hooey_dating_certs', 'apply_type');
 
         if (str_ends_with($path, '/approve')) {
-            if ($this->on('require_resident') && ! $this->isCertifiedResident($applicant)) {
-                return $this->error('resident_required', 422);
+            if ($applyType === 'partnered') {
+                // Confirm partnered: leave the single group. Dating
+                // discussions/replies auto-hide from everyone else
+                // via the visibility scopes; the author still views
+                // their own discussions, cannot view others', start
+                // or reply in this board. Other boards unaffected.
+                $fields = [
+                    'status' => 'partnered',
+                    'review_note' => $note !== '' ? $note : null,
+                    'reviewed_by' => $actor->id,
+                    'reviewed_at' => $now,
+                    'updated_at' => $now,
+                ];
+                $db->table('hooey_dating_certs')->where('id', $id)->update($fields);
+                $this->setSingleGroup($applicant->id, false);
+                $this->deleteMaterialFile($row);
+                $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'partnered', $actor->id, $note !== '' ? $note : null);
+                $this->clearGuestCache();
+                $this->notifyDecision($applicant, 'partnered', $note !== '' ? $note : null, $actor, 'partnered');
+            } else {
+                if ($this->on('require_resident') && ! $this->isCertifiedResident($applicant)) {
+                    return $this->error('resident_required', 422);
+                }
+                $db->table('hooey_dating_certs')->where('id', $id)->update([
+                    'status' => 'approved',
+                    'review_note' => $note !== '' ? $note : null,
+                    'reviewed_by' => $actor->id,
+                    'reviewed_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                $this->setSingleGroup($applicant->id, true);
+                $this->deleteMaterialFile($row);
+                $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'approved', $actor->id, $note !== '' ? $note : null);
+                $this->clearGuestCache();
+                $this->notifyDecision($applicant, 'approved', $note !== '' ? $note : null, $actor);
             }
-            $db->table('hooey_dating_certs')->where('id', $id)->update([
-                'status' => 'approved',
-                'review_note' => $note !== '' ? $note : null,
-                'reviewed_by' => $actor->id,
-                'reviewed_at' => $now,
-                'updated_at' => $now,
-            ]);
-            $this->setSingleGroup($applicant->id, true);
-            $this->deleteMaterialFile($row);
-            $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'approved', $actor->id, $note !== '' ? $note : null);
-            $this->notifyDecision($applicant, 'approved', $note !== '' ? $note : null, $actor);
         } elseif (str_ends_with($path, '/reject')) {
             if ($note === '') {
                 return $this->error('note_required', 422);
             }
-            $db->table('hooey_dating_certs')->where('id', $id)->update([
-                'status' => 'rejected',
-                'review_note' => $note,
-                'reviewed_by' => $actor->id,
-                'reviewed_at' => $now,
-                'updated_at' => $now,
-            ]);
-            $this->setSingleGroup($applicant->id, false);
-            $this->deleteMaterialFile($row);
-            $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'rejected', $actor->id, $note !== '' ? $note : null);
-            $this->notifyDecision($applicant, 'rejected', $note, $actor);
+            if ($applyType === 'partnered') {
+                // Rejecting a partnered report restores the approved
+                // single state; group membership never changed.
+                $fields = [
+                    'status' => 'approved',
+                    'review_note' => $note,
+                    'reviewed_by' => $actor->id,
+                    'reviewed_at' => $now,
+                    'updated_at' => $now,
+                ];
+                if ($hasApplyType) {
+                    $fields['apply_type'] = 'single';
+                }
+                $db->table('hooey_dating_certs')->where('id', $id)->update($fields);
+                $this->deleteMaterialFile($row);
+                $fresh = $db->table('hooey_dating_certs')->where('id', $id)->first();
+                if ($hasApplyType) {
+                    $fresh->apply_type = 'partnered';
+                }
+                $this->logHistory($fresh, 'rejected', $actor->id, $note, 'rejected');
+                $this->notifyDecision($applicant, 'partnered_rejected', $note, $actor, 'partnered');
+            } else {
+                $db->table('hooey_dating_certs')->where('id', $id)->update([
+                    'status' => 'rejected',
+                    'review_note' => $note,
+                    'reviewed_by' => $actor->id,
+                    'reviewed_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                $this->setSingleGroup($applicant->id, false);
+                $this->deleteMaterialFile($row);
+                $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'rejected', $actor->id, $note !== '' ? $note : null);
+                $this->notifyDecision($applicant, 'rejected', $note, $actor);
+            }
         } elseif (str_ends_with($path, '/revoke')) {
-            $db->table('hooey_dating_certs')->where('id', $id)->update([
+            $fields = [
                 'status' => 'revoked',
                 'review_note' => $note !== '' ? $note : null,
                 'reviewed_by' => $actor->id,
                 'reviewed_at' => $now,
                 'updated_at' => $now,
-            ]);
+            ];
+            if ($hasApplyType) {
+                $fields['apply_type'] = 'single';
+            }
+            $db->table('hooey_dating_certs')->where('id', $id)->update($fields);
             $this->setSingleGroup($applicant->id, false);
             $this->deleteMaterialFile($row);
             $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'revoked', $actor->id, $note !== '' ? $note : null);
