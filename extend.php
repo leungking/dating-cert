@@ -26,7 +26,6 @@ return [
         ->default('leungking-dating-cert.single_group', '单身认证')
         ->default('leungking-dating-cert.require_resident', '1')
         ->default('leungking-dating-cert.privacy_enabled', '1')
-        ->default('leungking-dating-cert.material_enabled', '1')
         ->default('leungking-dating-cert.material_max_mb', '5'),
 
     (new Extend\User())

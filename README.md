@@ -3,9 +3,10 @@
 Single-status certification and dating-board privacy for a
 residents-only dating board.
 
-- Certified residents apply at `/dating-cert` with a short statement
-  and an optional marriage-proof image (voluntary; the page asks
-  applicants to mask ID/certificate numbers first). Material is
+- Certified residents apply at `/dating-cert` with a required
+  marriage-proof image (the page asks applicants to mask
+  ID/certificate numbers first, keeping only name, marital status
+  and date). Material is
   stored outside the public web root, visible to admins only through
   an authenticated endpoint, and the file is deleted on
   approve/reject/revoke — only review metadata is kept.
@@ -25,6 +26,6 @@ residents-only dating board.
   section on `/dating-cert`.
 - Admin settings: enable/disable, board slug, resident group name,
   single-certified group name, require certified resident, privacy
-  on/off, material upload on/off and size limit.
+  on/off and material size limit.
 
 MIT license.

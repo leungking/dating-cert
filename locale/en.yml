@@ -1,3 +1,5 @@
 leungking-dating-cert:
   forum:
     title: Single certification
+    settings:
+      notify_dating_cert_label: Notify me about single-certification applications and review results (in-site)

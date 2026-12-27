@@ -11,8 +11,7 @@
       .registerSetting(S('single_group', 'text', '单身认证组名', '默认 单身认证。审核通过自动加入，驳回或撤销自动移出。'))
       .registerSetting(S('require_resident', 'bool', '仅认证住户可申请', '关闭后普通会员也可申请，审核通过仍需管理员确认。'))
       .registerSetting(S('privacy_enabled', 'bool', '开启单身姻缘帖隐私', '帖子默认仅认证住户可见，联系方式默认隐藏；作者可在帖内和单身认证页逐帖设置。'))
-      .registerSetting(S('material_enabled', 'bool', '允许上传婚姻证明材料', '申请时可自愿上传图片材料，仅管理员可见，审核后自动删除文件。'))
-      .registerSetting(S('material_max_mb', 'number', '材料图片大小上限（MB）', '默认 5，范围 1-20。仅 JPG/PNG/WebP。'));
+      .registerSetting(S('material_max_mb', 'number', '材料图片大小上限（MB）', '婚姻证明材料必填。默认 5，范围 1-20。仅 JPG/PNG/WebP，仅管理员可见，审核后自动删除文件。'));
   });
 })();
 module.exports = {};

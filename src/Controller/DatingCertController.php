@@ -22,10 +22,10 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Single-status certification workflow.
  *
  * GET  /api/hooey/dating-cert/me                 my status + eligibility
- * POST /api/hooey/dating-cert/apply              {statement, material?}
+ * POST /api/hooey/dating-cert/apply              {material} (multipart)
  *                                                certified residents only;
- *                                                optional marriage-proof
- *                                                image (multipart)
+ *                                                marriage-proof image
+ *                                                required
  * GET  /api/hooey/dating-cert/admin/list         admin: all applications
  * GET  /api/hooey/dating-cert/admin/{id}/material admin: view material
  * POST /api/hooey/dating-cert/admin/{id}/approve admin: approve -> single group
@@ -40,7 +40,7 @@ use Psr\Http\Server\RequestHandlerInterface;
  * and the pending notifications are withdrawn. Applicants may
  * re-apply after a rejection or revocation.
  *
- * Material images are voluntary, stored outside the public web root
+ * Material images are required, stored outside the public web root
  * (storage/dating-cert-materials, random names), visible to admins
  * only through the authenticated endpoint above, and deleted on
  * approve/reject/revoke; only review metadata (original name, mime,
@@ -157,7 +157,6 @@ class DatingCertController implements RequestHandlerInterface
             'id' => (int) $row->id,
             'user_id' => (int) $row->user_id,
             'status' => $row->status,
-            'statement' => $row->statement,
             'review_note' => $row->review_note,
             'reviewed_at' => $row->reviewed_at,
             'created_at' => $row->created_at,
@@ -251,9 +250,6 @@ class DatingCertController implements RequestHandlerInterface
      */
     private function storeMaterial($file): array|string
     {
-        if (! $this->on('material_enabled')) {
-            return 'material_disabled';
-        }
         if ($file->getError() !== UPLOAD_ERR_OK) {
             return 'material_upload_failed';
         }
@@ -306,7 +302,7 @@ class DatingCertController implements RequestHandlerInterface
                 'is_certified_resident' => $this->isCertifiedResident($actor),
                 'is_single_certified' => $actor->isAdmin() || $this->inGroup($actor, $this->singleGroupId()),
                 'require_resident' => $this->on('require_resident'),
-                'material_enabled' => $this->on('material_enabled'),
+                'material_required' => true,
                 'material_max_mb' => intdiv($this->materialMaxBytes(), 1024 * 1024),
                 'privacy_enabled' => $this->on('privacy_enabled'),
                 'tag_slug' => $this->get('tag_slug', 'dating') ?: 'dating',
@@ -319,10 +315,6 @@ class DatingCertController implements RequestHandlerInterface
             if ($this->on('require_resident') && ! $this->isCertifiedResident($actor)) {
                 return $this->error('resident_required', 403);
             }
-            $statement = trim((string) Arr::get($body, 'statement', ''));
-            if (mb_strlen($statement) > 1000) {
-                return $this->error('statement_too_long', 422);
-            }
             $row = $this->rowFor($actor->id);
             if ($row && $row->status === 'pending') {
                 return $this->error('already_pending', 409);
@@ -330,21 +322,22 @@ class DatingCertController implements RequestHandlerInterface
             if ($row && $row->status === 'approved') {
                 return $this->error('already_approved', 409);
             }
-            // Optional material image, validated and stored before
-            // the row changes so a bad upload changes nothing.
-            $material = null;
+            // Marriage-proof material is required (no statement is
+            // accepted any more). Validate and store it before the
+            // row changes so a bad upload changes nothing.
             $files = $request->getUploadedFiles();
             $file = $files['material'] ?? null;
-            if ($file && $file->getError() !== UPLOAD_ERR_NO_FILE) {
-                $material = $this->storeMaterial($file);
-                if (is_string($material)) {
-                    return $this->error($material, 422);
-                }
+            if (! $file || $file->getError() === UPLOAD_ERR_NO_FILE) {
+                return $this->error('material_required', 422);
+            }
+            $material = $this->storeMaterial($file);
+            if (is_string($material)) {
+                return $this->error($material, 422);
             }
             $now = Carbon::now();
             $fields = [
                 'status' => 'pending',
-                'statement' => $statement !== '' ? $statement : null,
+                'statement' => null,
                 'review_note' => null,
                 'reviewed_by' => null,
                 'reviewed_at' => null,

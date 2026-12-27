@@ -63,8 +63,7 @@
         if (appRow.material_deleted_at) html += '<p class="dc-note">审核材料已删除。</p>';
       } else if (appRow && appRow.status === 'pending') {
         html += '<p><span class="dc-badge">待审核</span> 申请已提交，等待管理员审核，结果会站内通知你。</p>';
-        if (appRow.statement) html += '<p class="dc-note">申请说明：' + esc(appRow.statement) + '</p>';
-        if (appRow.has_material) html += '<p class="dc-note">已上传审核材料，仅管理员可见，审核结束后自动删除。</p>';
+        if (appRow.has_material) html += '<p class="dc-note">已上传婚姻证明材料，审核后自动删除。</p>';
       } else {
         if (appRow && (appRow.status === 'rejected' || appRow.status === 'revoked')) {
           html += '<p><span class="dc-badge">' + STATUS[appRow.status] + '</span>'
@@ -73,23 +72,17 @@
         if (d.require_resident && !d.is_certified_resident) {
           html += '<p>需先完成房屋认证（认证住户）后才能申请。去 <a href="/my-houses">我的房屋</a> 查看认证状态。</p>';
         } else {
-          html += '<p><textarea class="dc-textarea" id="dc-statement" rows="3" maxlength="1000" placeholder="申请说明（选填）：简单介绍一下自己"></textarea></p>';
-          if (d.material_enabled) {
-            html += '<p class="dc-note">婚姻证明材料（选填，自愿上传）：如支付宝婚姻/结婚证查询截图。'
-              + '请先遮住身份证号、结婚证号等号码，只保留姓名、婚姻状态和日期。'
-              + '材料仅管理员审核时可见，审核结束（通过/驳回/撤销）后自动删除文件。'
-              + '支持 JPG/PNG/WebP 图片，最大 ' + (d.material_max_mb || 5) + 'MB。</p>'
-              + '<p><input type="file" id="dc-material" accept="image/jpeg,image/png,image/webp"></p>';
-          }
+          html += '<p class="dc-note">婚姻证明材料（必填）：遮住身份证号、结婚证号，只留姓名、婚姻状态、日期。</p>'
+            + '<p><input type="file" id="dc-material" accept="image/jpeg,image/png,image/webp" required></p>';
           html += '<p><button class="dc-btn dc-btn-primary" id="dc-apply">' + (appRow ? '重新申请' : '提交申请') + '</button></p>'
             + '<div class="dc-msg" id="dc-msg"></div>';
         }
       }
       html += '</div>';
       if (d.privacy_enabled) {
-        html += '<div class="dc-card"><h3>我的单身姻缘帖隐私设置</h3>'
-          + '<p class="dc-note">默认仅认证住户可见，联系方式默认隐藏。逐帖设置：</p>'
-          + '<div id="dc-privacy-list">加载中…</div></div>';
+        // Hidden until loadPrivacy finds at least one of my posts.
+        html += '<div class="dc-card" id="dc-privacy-card" style="display:none"><h3>我的单身姻缘帖隐私设置</h3>'
+          + '<div id="dc-privacy-list"></div></div>';
       }
       if (d.is_admin) {
         html += '<div class="dc-card"><h3>单身认证审核</h3><div id="dc-admin-list">加载中…</div></div>';
@@ -99,19 +92,16 @@
       var applyBtn = root.querySelector('#dc-apply');
       if (applyBtn) {
         applyBtn.onclick = function () {
-          applyBtn.disabled = true;
-          var statement = root.querySelector('#dc-statement').value;
           var fileInput = root.querySelector('#dc-material');
           var file = fileInput && fileInput.files && fileInput.files[0];
-          var send;
-          if (file) {
-            var fd = new FormData();
-            fd.append('statement', statement);
-            fd.append('material', file);
-            send = apiForm('/api/hooey/dating-cert/apply', fd);
-          } else {
-            send = api('POST', '/api/hooey/dating-cert/apply', { statement: statement });
+          if (!file) {
+            root.querySelector('#dc-msg').textContent = '请上传婚姻证明材料。';
+            return;
           }
+          applyBtn.disabled = true;
+          var fd = new FormData();
+          fd.append('material', file);
+          var send = apiForm('/api/hooey/dating-cert/apply', fd);
           send.then(function (r) {
             if (r.ok) { renderPage(root); return; }
             applyBtn.disabled = false;
@@ -122,7 +112,7 @@
               : detail === 'already_approved' ? '你已通过单身认证。'
               : detail === 'material_too_large' ? '材料图片太大了，请压缩后重试。'
               : detail === 'material_type_invalid' ? '材料只支持 JPG/PNG/WebP 图片。'
-              : detail === 'material_disabled' ? '材料上传已关闭，可去掉材料直接提交。'
+              : detail === 'material_required' ? '请上传婚姻证明材料。'
               : detail === 'material_upload_failed' ? '材料上传失败，请重试。'
               : '提交失败，请重试。';
           });
@@ -136,14 +126,13 @@
 
   function loadPrivacy(root, tagSlug) {
     var box = root.querySelector('#dc-privacy-list');
-    if (!box) return;
+    var card = root.querySelector('#dc-privacy-card');
+    if (!box || !card) return;
     api('GET', '/api/hooey/dating-privacy/mine').then(function (res) {
-      if (!res.ok) { box.textContent = '加载失败。'; return; }
+      if (!res.ok) return;
       var items = (res.j.data && res.j.data.items) || [];
-      if (!items.length) {
-        box.innerHTML = '<p>暂无单身姻缘帖。<a href="/t/' + esc(tagSlug) + '">去单身姻缘发帖 →</a></p>';
-        return;
-      }
+      if (!items.length) return; // no posts: whole card stays hidden
+      card.style.display = '';
       box.innerHTML = items.map(function (it) {
         return '<div class="dc-privacy-row" data-id="' + it.discussion_id + '">'
           + '<a href="/d/' + it.discussion_id + (it.slug ? '-' + esc(it.slug) : '') + '">' + esc(it.title) + '</a>'
@@ -194,7 +183,6 @@
           + '<span class="dc-badge">' + (STATUS[a.status] || a.status) + '</span>'
           + (a.is_certified_resident ? '<span class="dc-note">认证住户</span>' : '<span class="dc-note">未认证住户</span>')
           + '<span class="dc-spacer"></span>' + actions
-          + (a.statement ? '<div style="flex-basis:100%" class="dc-note">说明：' + esc(a.statement) + '</div>' : '')
           + (a.has_material
             ? '<div style="flex-basis:100%" class="dc-note">审核材料：<a href="/api/hooey/dating-cert/admin/' + a.id + '/material" target="_blank" rel="noopener">查看材料</a>'
               + (a.material_original_name ? '（' + esc(a.material_original_name) + '）' : '')
@@ -366,7 +354,12 @@
           }
         } catch (e) { /* never break boot */ }
 
-        // In-site notification for review decisions.
+        // In-site notification for applications and review decisions.
+        // The API serializes the blueprint data as `content` (core
+        // NotificationResource: contentType/content); the JS model
+        // has content(), NOT data() — calling data() threw during
+        // render and the dropdown silently dropped the item (1.0.7
+        // bug: row in DB, unread, never shown).
         try {
           var notifMod = reg.get('core', 'forum/components/Notification');
           var Notification = notifMod && (notifMod.default || notifMod);
@@ -375,23 +368,35 @@
               icon() { return 'fas fa-heart'; }
               href() { return '/dating-cert'; }
               content() {
-                var data = this.attrs.notification.data() || {};
-                var text = data.status === 'pending' ? '单身认证申请待审核'
+                var data = this.attrs.notification.content() || {};
+                return data.status === 'pending' ? '单身认证申请待审核'
                   : data.status === 'approved' ? '单身认证已通过，可以进入单身姻缘板块了'
                   : data.status === 'rejected' ? '单身认证申请被驳回'
                   : data.status === 'revoked' ? '单身认证已被撤销'
                   : '单身认证状态更新';
-                return window.m('span', text);
               }
               excerpt() {
-                var data = this.attrs.notification.data() || {};
+                var data = this.attrs.notification.content() || {};
                 if (data.status === 'pending') {
-                  return data.applicant_name ? '申请人：' + data.applicant_name : null;
+                  return data.applicant_name ? '申请人：' + data.applicant_name : '';
                 }
-                return data.note || null;
+                return data.note || '';
               }
             }
             flarumApp.notificationComponents.datingCert = DatingCertNotification;
+            var gridMod = reg.get('core', 'forum/components/NotificationGrid');
+            var NotificationGrid = gridMod && (gridMod.default || gridMod);
+            var extMod2 = reg.get('core', 'common/extend');
+            var extend2 = extMod2 && extMod2.extend;
+            if (NotificationGrid && extend2) {
+              extend2(NotificationGrid.prototype, 'notificationTypes', function (items) {
+                items.add('datingCert', {
+                  name: 'datingCert',
+                  icon: 'fas fa-heart',
+                  label: flarumApp.translator.trans('leungking-dating-cert.forum.settings.notify_dating_cert_label'),
+                });
+              });
+            }
           }
         } catch (e) { /* never break boot */ }
       });
