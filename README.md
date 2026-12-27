@@ -31,10 +31,11 @@ residents-only dating board.
   state; a partnered member may re-apply as single, and approval
   restores group membership and post visibility.
 - Dating-board privacy lives here too: posts are visible only to
-  certified residents / single-certified members / admins / the
-  author unless the author sets a post public, and contact details
-  stay hidden until the author enables them. Authors manage this
-  per post in the post itself and in the "我的单身姻缘帖隐私设置"
+  single-certified members / admins / the author — there is no
+  visibility choice (never public, never merely
+  certified-resident). Only the contact toggle remains: contact
+  details stay hidden until the author enables them, managed per
+  post in the post itself and in the "我的单身姻缘帖隐私设置"
   section on `/dating-cert`.
 - Admin page tabs: certified users, application/review records
   (status filter, applicant, time, reviewer, reason, material

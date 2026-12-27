@@ -15,9 +15,9 @@ use Illuminate\Database\Eloquent\Builder;
  * - Replies by a no-longer-single user in a single author's
  *   discussion: hidden from everyone except the reply author
  *   and admins.
- * - Otherwise the discussion rules apply: restricted discussions
- *   need single certification (or authorship), public ones are
- *   open. A partnered member cannot read other people's posts.
+ * - Otherwise the discussion rules apply: single certification
+ *   (or authorship) only, no public/certified-resident option.
+ *   A partnered member cannot read other people's posts.
  */
 class ScopeDatingPostVisibility
 {
@@ -59,16 +59,11 @@ class ScopeDatingPostVisibility
                             $sub->from('discussions')->where('user_id', $actorId)->select('id');
                         });
                     }
-                    $q4->orWhere(function ($q5) use ($privacy, $isSingle) {
-                        $q5->whereNotIn('posts.discussion_id', function ($sub) use ($privacy) {
+                    if ($isSingle) {
+                        $q4->orWhereNotIn('posts.discussion_id', function ($sub) use ($privacy) {
                             $privacy->hiddenAuthorIds($sub);
                         });
-                        if (! $isSingle) {
-                            $q5->whereNotIn('posts.discussion_id', function ($sub) use ($privacy) {
-                                $privacy->restrictedIds($sub);
-                            });
-                        }
-                    });
+                    }
                 });
             });
         });

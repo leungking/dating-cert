@@ -109,6 +109,8 @@ const baseMe = {
   s = await scenario(baseMe, [{ discussion_id: 9, slug: 'x', title: '帖一', visibility: 'certified', show_contact: false, contact: '' }]);
   const card2 = s.w.document.getElementById('dc-privacy-card');
   check('privacy card shown with post', !!card2 && card2.style.display !== 'none' && s.html().includes('帖一'));
+  check('no visibility choice, contact only', !s.html().includes('可见范围') && !s.html().includes('公开')
+    && s.html().includes('显示联系方式'));
 
   // Approved member: partnered option enabled; choosing it makes
   // material optional and shows the consequence hint.

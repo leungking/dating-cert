@@ -171,12 +171,9 @@
         return '<div class="dc-privacy-row" data-id="' + it.discussion_id + '">'
           + '<a href="/d/' + it.discussion_id + (it.slug ? '-' + esc(it.slug) : '') + '">' + esc(it.title) + '</a>'
           + '<div class="dc-flex">'
-          + '<label>可见范围 <select class="dc-input dc-p-vis">'
-          + '<option value="certified"' + (it.visibility !== 'public' ? ' selected' : '') + '>仅认证住户</option>'
-          + '<option value="public"' + (it.visibility === 'public' ? ' selected' : '') + '>公开</option></select></label>'
           + '<label><input type="checkbox" class="dc-p-show"' + (it.show_contact ? ' checked' : '') + '> 显示联系方式</label>'
           + '<input class="dc-input dc-p-contact" maxlength="200" placeholder="联系方式" style="flex:1;min-width:160px" value="' + esc(it.contact || '') + '">'
-          + '<button class="dc-btn dc-p-save" type="button">保存隐私</button>'
+          + '<button class="dc-btn dc-p-save" type="button">保存联系方式</button>'
           + '<span class="dc-note dc-p-msg"></span>'
           + '</div></div>';
       }).join('');
@@ -185,7 +182,6 @@
         btn.onclick = function () {
           btn.disabled = true;
           api('POST', '/api/hooey/dating-privacy/' + rowEl.getAttribute('data-id'), {
-            visibility: rowEl.querySelector('.dc-p-vis').value,
             show_contact: rowEl.querySelector('.dc-p-show').checked,
             contact: rowEl.querySelector('.dc-p-contact').value.trim(),
           }).then(function (r) {
@@ -270,7 +266,7 @@
           var hint = document.createElement('div');
           hint.className = 'hooey-dating-hint';
           hint.style.cssText = 'padding:8px 12px;font-size:13px;color:var(--muted-color)';
-          hint.textContent = '单身姻缘帖默认仅认证住户可见，联系方式默认隐藏；发帖后可在帖内改可见范围并开启联系方式。';
+          hint.textContent = '单身姻缘帖仅单身认证可见，联系方式默认隐藏；发帖后可在帖内开启联系方式。';
           box.appendChild(hint);
         }
       });
@@ -286,8 +282,8 @@
             hint2.id = 'hooey-dating-tag-hint';
             hint2.style.cssText = 'padding:12px;font-size:14px;border:1px solid var(--control-bg,#e3e8ea);border-left:4px solid #c2417a;border-radius:8px;margin:0 0 14px';
             var note = status.is_certified
-              ? '单身姻缘隐私：默认仅认证住户可见，联系方式默认隐藏。'
-              : (status.logged_in ? '单身姻缘仅认证住户可见，请先完成房屋认证。' : '单身姻缘仅认证住户可见，请先登录并完成房屋认证。');
+              ? '单身姻缘帖仅单身认证可见，联系方式默认隐藏。'
+              : (status.logged_in ? '单身姻缘仅单身认证可见，请先完成房屋认证和单身认证。' : '单身姻缘仅单身认证可见，请先登录并完成房屋认证和单身认证。');
             hint2.innerHTML = esc(note) + ' <a href="/dating-cert">我的单身姻缘帖隐私设置 →</a>';
             host.parentNode.insertBefore(hint2, host);
           }
@@ -296,18 +292,15 @@
       }
       var host2 = document.querySelector('.DiscussionPage-stream .PostStream') || document.querySelector('.PostStream');
       if (!host2 || !host2.parentNode) return;
-      var label = data.visibility === 'public' ? '公开' : '仅认证住户可见';
+      var label = '仅单身认证可见';
       var html = '<div style="border:1px solid var(--control-bg,#e3e8ea);border-left:4px solid #c2417a;border-radius:8px;padding:10px 14px;margin:0 0 14px">'
         + '<strong>单身姻缘</strong> <span>' + label + '</span>'
         + (data.contact ? ' <span>联系方式：' + esc(data.contact) + '</span>' : ' <span>联系方式未公开</span>');
       if (data.can_edit) {
         html += '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">'
-          + '<label>可见范围 <select id="hooey-dating-visibility">'
-          + '<option value="certified"' + (data.visibility !== 'public' ? ' selected' : '') + '>仅认证住户</option>'
-          + '<option value="public"' + (data.visibility === 'public' ? ' selected' : '') + '>公开</option></select></label>'
           + '<label><input type="checkbox" id="hooey-dating-show"' + (data.show_contact ? ' checked' : '') + '> 显示联系方式</label>'
           + '<input id="hooey-dating-contact" maxlength="200" placeholder="联系方式" value="' + esc(data.contact || '') + '">'
-          + '<button type="button" class="Button" id="hooey-dating-save">保存隐私</button></div>';
+          + '<button type="button" class="Button" id="hooey-dating-save">保存联系方式</button></div>';
       }
       html += '</div>';
       var root = document.getElementById('hooey-dating-card');
@@ -322,7 +315,6 @@
         var save = document.getElementById('hooey-dating-save');
         if (save) save.addEventListener('click', function () {
           api('POST', '/api/hooey/dating-privacy/' + id, {
-            visibility: document.getElementById('hooey-dating-visibility').value || 'certified',
             show_contact: !!document.getElementById('hooey-dating-show').checked,
             contact: (document.getElementById('hooey-dating-contact').value || '').trim(),
           }).then(function (r) {

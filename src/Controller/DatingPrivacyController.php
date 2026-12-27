@@ -15,7 +15,9 @@ use Psr\Http\Server\RequestHandlerInterface;
  * GET  /api/hooey/dating-privacy/status  enabled/logged_in/is_certified/tag_slug
  * GET  /api/hooey/dating-privacy/mine    actor's own dating posts + privacy
  * GET  /api/hooey/dating-privacy/{id}    privacy state for one discussion
- * POST /api/hooey/dating-privacy/{id}    {visibility, show_contact, contact} author/admin
+ * POST /api/hooey/dating-privacy/{id}    {show_contact, contact} author/admin
+ * Dating discussions are always single-certified only; there is
+ * no visibility choice, only the contact toggle.
  * Contact is returned only when the author turned it on (and the
  * viewer may see the discussion); the author/admin always see it.
  */
@@ -58,7 +60,6 @@ class DatingPrivacyController implements RequestHandlerInterface
                     'discussion_id' => (int) $r->id,
                     'title' => (string) $r->title,
                     'slug' => (string) $r->slug,
-                    'visibility' => $r->visibility ? (string) $r->visibility : 'certified',
                     'show_contact' => (bool) $r->show_contact,
                     'contact' => $r->contact,
                 ])->values()->all(),
@@ -80,10 +81,8 @@ class DatingPrivacyController implements RequestHandlerInterface
             if (! $canEdit) return $this->error('只有作者或管理员可以改隐私设置。', 403);
             $body = $request->getParsedBody();
             $body = is_array($body) ? $body : [];
-            $visibility = (string) ($body['visibility'] ?? 'certified');
-            if (! in_array($visibility, ['certified', 'public'], true)) {
-                return $this->error('可见范围不正确。', 422);
-            }
+            // No visibility choice: always single-certified only.
+            $visibility = 'certified';
             $contact = trim((string) ($body['contact'] ?? ''));
             if (mb_strlen($contact) > 200) return $this->error('联系方式太长。', 422);
             $show = ! empty($body['show_contact']);

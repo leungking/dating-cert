@@ -12,9 +12,11 @@ use Illuminate\Database\Capsule\Manager as DB;
  * Only this board is affected; every other board is untouched.
  *
  * Visibility inside the dating board:
- * - A discussion by a currently single-certified author: visible to
- *   single-certified members and admins, or to everyone when the
- *   author explicitly set it public. The author always sees it.
+ * - A discussion by a currently single-certified author: visible
+ *   only to single-certified members and admins. There is no
+ *   visibility choice (never public, never merely
+ *   certified-resident); only the contact toggle remains. The
+ *   author always sees it.
  * - A discussion by an author who is no longer single-certified
  *   (partnered / revoked / never certified): auto-hidden from
  *   everyone else, whatever its privacy setting. The author can
@@ -142,19 +144,10 @@ class DatingPrivacy
             ->select('discussion_tag.discussion_id');
         return $query;
     }
-    /** Subquery of restricted (certified-only) dating discussion ids. */
+    /** Subquery of restricted dating discussion ids: all of them. */
     public function restrictedIds($query)
     {
-        $query->from('discussion_tag')
-            ->join('tags', 'tags.id', '=', 'discussion_tag.tag_id')
-            ->leftJoin('hooey_dating_privacy', 'hooey_dating_privacy.discussion_id', '=', 'discussion_tag.discussion_id')
-            ->where('tags.slug', $this->tagSlug())
-            ->where(function ($q) {
-                $q->whereNull('hooey_dating_privacy.id')
-                    ->orWhere('hooey_dating_privacy.visibility', '!=', 'public');
-            })
-            ->select('discussion_tag.discussion_id');
-        return $query;
+        return $this->datingIds($query);
     }
     public function tablesReady(): bool
     {
