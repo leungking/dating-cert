@@ -1,6 +1,5 @@
 <?php
 
-use Flarum\Api\Serializer\UserSerializer;
 use Flarum\Extend;
 use Hooey\DatingCert\Controller\DatingCertController;
 use Hooey\DatingCert\Notification\DatingCertBlueprint;
@@ -23,7 +22,7 @@ return [
         ->default('leungking-dating-cert.require_resident', '1'),
 
     (new Extend\Notification())
-        ->type(DatingCertBlueprint::class, UserSerializer::class, ['alert']),
+        ->type(DatingCertBlueprint::class, ['alert']),
 
     (new Extend\Routes('api'))
         ->get('/hooey/dating-cert/me', 'hooey.dating-cert.me', DatingCertController::class)
