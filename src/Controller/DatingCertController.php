@@ -27,6 +27,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  *                                                marriage-proof image
  *                                                required
  * GET  /api/hooey/dating-cert/admin/list         admin: all applications
+ * GET  /api/hooey/dating-cert/admin/records      admin: certified users +
+ *                                                review history (?status=)
  * GET  /api/hooey/dating-cert/admin/{id}/material admin: view material
  * POST /api/hooey/dating-cert/admin/{id}/approve admin: approve -> single group
  * POST /api/hooey/dating-cert/admin/{id}/reject  admin: {note} reject with reason
@@ -139,6 +141,42 @@ class DatingCertController implements RequestHandlerInterface
         return DB::connection()->table('hooey_dating_certs')->where('user_id', $userId)->first();
     }
 
+    /** Append one apply/decision event to the review history. */
+    private function logHistory($row, string $action, ?int $reviewerId, ?string $note): void
+    {
+        try {
+            if (! DB::schema()->hasTable('hooey_dating_cert_history')) {
+                return;
+            }
+            DB::connection()->table('hooey_dating_cert_history')->insert([
+                'cert_id' => $row ? (int) $row->id : null,
+                'user_id' => (int) $row->user_id,
+                'action' => $action,
+                'status' => $row->status,
+                'reviewed_by' => $reviewerId,
+                'review_note' => $note,
+                'material_status' => ! empty($row->material_file ?? null)
+                    ? 'uploaded'
+                    : (! empty($row->material_deleted_at ?? null) ? 'deleted' : 'none'),
+                'material_original_name' => $row->material_original_name ?? null,
+                'material_size' => $row->material_size ?? null,
+                'created_at' => Carbon::now(),
+            ]);
+        } catch (\Throwable $e) {
+            // History must never block the workflow itself.
+        }
+    }
+
+    private function displayName(?int $userId): ?string
+    {
+        if (! $userId) {
+            return null;
+        }
+        $user = User::find($userId);
+
+        return $user ? $user->display_name : ('#'.$userId);
+    }
+
     private function materialMaxBytes(): int
     {
         $mb = (int) $this->get('material_max_mb', '5');
@@ -158,10 +196,14 @@ class DatingCertController implements RequestHandlerInterface
             'user_id' => (int) $row->user_id,
             'status' => $row->status,
             'review_note' => $row->review_note,
+            'reviewed_by' => isset($row->reviewed_by) && $row->reviewed_by ? (int) $row->reviewed_by : null,
             'reviewed_at' => $row->reviewed_at,
             'created_at' => $row->created_at,
             'updated_at' => $row->updated_at,
             'has_material' => ! empty($row->material_file ?? null),
+            'material_status' => ! empty($row->material_file ?? null)
+                ? 'uploaded'
+                : (! empty($row->material_deleted_at ?? null) ? 'deleted' : 'none'),
             'material_original_name' => $row->material_original_name ?? null,
             'material_mime' => $row->material_mime ?? null,
             'material_size' => isset($row->material_size) ? (int) $row->material_size : null,
@@ -367,6 +409,7 @@ class DatingCertController implements RequestHandlerInterface
                 ]);
             }
             $this->notifyPending($actor);
+            $this->logHistory($this->rowFor($actor->id), 'apply', null, null);
 
             return new JsonResponse(['application' => $this->present($this->rowFor($actor->id))]);
         }
@@ -386,11 +429,85 @@ class DatingCertController implements RequestHandlerInterface
                 $user = User::find($row->user_id);
                 $item = $this->present($row);
                 $item['display_name'] = $user ? $user->display_name : ('#'.$row->user_id);
+                $item['reviewer_name'] = $this->displayName($item['reviewed_by']);
                 $item['is_certified_resident'] = $user ? $this->isCertifiedResident($user) : false;
+                $item['is_single_certified'] = $user ? $this->inGroup($user, $this->singleGroupId()) : false;
                 $out[] = $item;
             }
 
             return new JsonResponse(['applications' => $out]);
+        }
+
+        if (str_ends_with($path, '/admin/records')) {
+            $params = $request->getQueryParams();
+            $filter = (string) ($params['status'] ?? 'all');
+            if (! in_array($filter, ['all', 'pending', 'approved', 'rejected', 'revoked'], true)) {
+                $filter = 'all';
+            }
+
+            // Certified users: single-certified group members, with
+            // their application state when one exists.
+            $certified = [];
+            $groupId = $this->singleGroupId();
+            if ($groupId) {
+                $members = $db->table('group_user')->where('group_id', $groupId)
+                    ->orderBy('created_at')->get();
+                foreach ($members as $member) {
+                    $user = User::find($member->user_id);
+                    $row = $this->rowFor((int) $member->user_id);
+                    $certified[] = [
+                        'user_id' => (int) $member->user_id,
+                        'display_name' => $user ? $user->display_name : ('#'.$member->user_id),
+                        'joined_at' => $member->created_at ?? null,
+                        'status' => $row->status ?? null,
+                        'reviewed_at' => $row->reviewed_at ?? null,
+                        'reviewer_name' => $this->displayName(
+                            isset($row->reviewed_by) && $row->reviewed_by ? (int) $row->reviewed_by : null
+                        ),
+                    ];
+                }
+            }
+
+            $records = [];
+            $counts = ['all' => 0, 'pending' => 0, 'approved' => 0, 'rejected' => 0, 'revoked' => 0];
+            if (DB::schema()->hasTable('hooey_dating_cert_history')) {
+                foreach ($db->table('hooey_dating_cert_history')
+                    ->selectRaw('status, COUNT(*) as c')->groupBy('status')->get() as $c) {
+                    if (isset($counts[$c->status])) {
+                        $counts[$c->status] = (int) $c->c;
+                        $counts['all'] += (int) $c->c;
+                    }
+                }
+                $query = $db->table('hooey_dating_cert_history')->orderByDesc('id')->limit(500);
+                if ($filter !== 'all') {
+                    $query->where('status', $filter);
+                }
+                foreach ($query->get() as $h) {
+                    $records[] = [
+                        'id' => (int) $h->id,
+                        'cert_id' => $h->cert_id ? (int) $h->cert_id : null,
+                        'user_id' => (int) $h->user_id,
+                        'display_name' => $this->displayName((int) $h->user_id),
+                        'action' => $h->action,
+                        'status' => $h->status,
+                        'reviewer_name' => $this->displayName(
+                            $h->reviewed_by ? (int) $h->reviewed_by : null
+                        ),
+                        'review_note' => $h->review_note,
+                        'material_status' => $h->material_status,
+                        'material_original_name' => $h->material_original_name,
+                        'material_size' => $h->material_size ? (int) $h->material_size : null,
+                        'created_at' => $h->created_at,
+                    ];
+                }
+            }
+
+            return new JsonResponse([
+                'certified_users' => $certified,
+                'records' => $records,
+                'counts' => $counts,
+                'filter' => $filter,
+            ]);
         }
 
         $id = (int) Arr::get($request->getAttribute('routeParameters'), 'id');
@@ -439,6 +556,7 @@ class DatingCertController implements RequestHandlerInterface
             ]);
             $this->setSingleGroup($applicant->id, true);
             $this->deleteMaterialFile($row);
+            $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'approved', $actor->id, $note !== '' ? $note : null);
             $this->notifyDecision($applicant, 'approved', $note !== '' ? $note : null, $actor);
         } elseif (str_ends_with($path, '/reject')) {
             if ($note === '') {
@@ -453,6 +571,7 @@ class DatingCertController implements RequestHandlerInterface
             ]);
             $this->setSingleGroup($applicant->id, false);
             $this->deleteMaterialFile($row);
+            $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'rejected', $actor->id, $note !== '' ? $note : null);
             $this->notifyDecision($applicant, 'rejected', $note, $actor);
         } elseif (str_ends_with($path, '/revoke')) {
             $db->table('hooey_dating_certs')->where('id', $id)->update([
@@ -464,6 +583,7 @@ class DatingCertController implements RequestHandlerInterface
             ]);
             $this->setSingleGroup($applicant->id, false);
             $this->deleteMaterialFile($row);
+            $this->logHistory($db->table('hooey_dating_certs')->where('id', $id)->first(), 'revoked', $actor->id, $note !== '' ? $note : null);
             $this->notifyDecision($applicant, 'revoked', $note !== '' ? $note : null, $actor);
         } else {
             return $this->error('unknown_action', 404);

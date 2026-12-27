@@ -38,6 +38,7 @@ return [
         ->get('/hooey/dating-cert/me', 'hooey.dating-cert.me', DatingCertController::class)
         ->post('/hooey/dating-cert/apply', 'hooey.dating-cert.apply', DatingCertController::class)
         ->get('/hooey/dating-cert/admin/list', 'hooey.dating-cert.admin.list', DatingCertController::class)
+        ->get('/hooey/dating-cert/admin/records', 'hooey.dating-cert.admin.records', DatingCertController::class)
         ->get('/hooey/dating-cert/admin/{id:\d+}/material', 'hooey.dating-cert.admin.material', DatingCertController::class)
         ->post('/hooey/dating-cert/admin/{id}/approve', 'hooey.dating-cert.admin.approve', DatingCertController::class)
         ->post('/hooey/dating-cert/admin/{id}/reject', 'hooey.dating-cert.admin.reject', DatingCertController::class)

@@ -24,8 +24,11 @@ residents-only dating board.
   stay hidden until the author enables them. Authors manage this
   per post in the post itself and in the "我的单身姻缘帖隐私设置"
   section on `/dating-cert`.
-- Admin settings: enable/disable, board slug, resident group name,
-  single-certified group name, require certified resident, privacy
-  on/off and material size limit.
+- Admin page tabs: certified users, application/review records
+  (status filter, applicant, time, reviewer, reason, material
+  state; every apply/approve/reject/revoke is appended to a
+  history table) and settings (enable/disable, board slug,
+  resident group name, single-certified group name, require
+  certified resident, privacy on/off and material size limit).
 
 MIT license.
