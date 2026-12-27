@@ -4,7 +4,7 @@
       "Hooey\\DatingCert\\": "src/"
     }
   },
-  "description": "Single-status certification for a residents-only dating board: certified residents apply, admins approve or reject with a reason, in-site notifications, re-apply after rejection. Only approved members can view and post in the board; everyone else sees just the board name with a lock.",
+  "description": "Single-status certification and dating-board privacy for a residents-only dating board: certified residents apply (optional marriage-proof image, admin-only, deleted after review), admins approve or reject with a reason, in-site notifications to admins and applicants, re-apply after rejection. Only approved members can view and post in the board; everyone else sees just the board name with a lock. Dating posts are certified-only by default with contact hidden until the author enables it.",
   "extra": {
     "flarum-extension": {
       "icon": {
@@ -23,5 +23,5 @@
     "php": "^8.3"
   },
   "type": "flarum-extension",
-  "version": "1.0.6"
+  "version": "1.0.7"
 }

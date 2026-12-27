@@ -3,6 +3,7 @@
 namespace Hooey\DatingCert\Controller;
 
 use Carbon\Carbon;
+use Flarum\Foundation\Paths;
 use Flarum\Http\RequestUtil;
 use Flarum\Notification\NotificationSyncer;
 use Flarum\Settings\SettingsRepositoryInterface;
@@ -10,7 +11,9 @@ use Flarum\User\User;
 use Hooey\DatingCert\Notification\DatingCertBlueprint;
 use Illuminate\Database\Capsule\Manager as DB;
 use Illuminate\Support\Arr;
+use Laminas\Diactoros\Response;
 use Laminas\Diactoros\Response\JsonResponse;
+use Laminas\Diactoros\Stream;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -19,8 +22,12 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Single-status certification workflow.
  *
  * GET  /api/hooey/dating-cert/me                 my status + eligibility
- * POST /api/hooey/dating-cert/apply              {statement} certified residents only
+ * POST /api/hooey/dating-cert/apply              {statement, material?}
+ *                                                certified residents only;
+ *                                                optional marriage-proof
+ *                                                image (multipart)
  * GET  /api/hooey/dating-cert/admin/list         admin: all applications
+ * GET  /api/hooey/dating-cert/admin/{id}/material admin: view material
  * POST /api/hooey/dating-cert/admin/{id}/approve admin: approve -> single group
  * POST /api/hooey/dating-cert/admin/{id}/reject  admin: {note} reject with reason
  * POST /api/hooey/dating-cert/admin/{id}/revoke  admin: {note} revoke approval
@@ -28,14 +35,29 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Approval adds the user to the single-certified group, which is the
  * only group (besides admins) with view/start/reply on the dating
  * board. Rejection/revocation removes that group membership.
- * Applicants are notified in-site on every decision and may re-apply
- * after a rejection or revocation.
+ * On apply, every admin (and the applicant, as a receipt) gets an
+ * in-site notification; on every decision the applicant is notified
+ * and the pending notifications are withdrawn. Applicants may
+ * re-apply after a rejection or revocation.
+ *
+ * Material images are voluntary, stored outside the public web root
+ * (storage/dating-cert-materials, random names), visible to admins
+ * only through the authenticated endpoint above, and deleted on
+ * approve/reject/revoke; only review metadata (original name, mime,
+ * size, upload/deletion times) is kept on the application row.
  */
 class DatingCertController implements RequestHandlerInterface
 {
+    private const MATERIAL_MIMES = [
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+    ];
+
     public function __construct(
         private SettingsRepositoryInterface $settings,
         private NotificationSyncer $notifications,
+        private Paths $paths,
     ) {
     }
 
@@ -117,6 +139,14 @@ class DatingCertController implements RequestHandlerInterface
         return DB::connection()->table('hooey_dating_certs')->where('user_id', $userId)->first();
     }
 
+    private function materialMaxBytes(): int
+    {
+        $mb = (int) $this->get('material_max_mb', '5');
+        $mb = max(1, min(20, $mb ?: 5));
+
+        return $mb * 1024 * 1024;
+    }
+
     private function present($row): ?array
     {
         if (! $row) {
@@ -132,19 +162,125 @@ class DatingCertController implements RequestHandlerInterface
             'reviewed_at' => $row->reviewed_at,
             'created_at' => $row->created_at,
             'updated_at' => $row->updated_at,
+            'has_material' => ! empty($row->material_file ?? null),
+            'material_original_name' => $row->material_original_name ?? null,
+            'material_mime' => $row->material_mime ?? null,
+            'material_size' => isset($row->material_size) ? (int) $row->material_size : null,
+            'material_uploaded_at' => $row->material_uploaded_at ?? null,
+            'material_deleted_at' => $row->material_deleted_at ?? null,
         ];
     }
 
-    private function notify(User $applicant, string $status, ?string $note, ?User $from): void
+    /**
+     * Send a fresh notification. Core sync() only un-deletes an
+     * existing record for the same type/subject/from-user, keeping
+     * its old read_at and data — a re-application or a second
+     * decision would never surface as new. Hard-delete the matching
+     * rows first so every event lands as a new unread notification.
+     */
+    private function notifyFresh(DatingCertBlueprint $blueprint, array $recipients): void
     {
         try {
-            $this->notifications->sync(
-                new DatingCertBlueprint($applicant, $status, $note, $from),
-                [$applicant]
-            );
+            DB::connection()->table('notifications')
+                ->where('type', DatingCertBlueprint::getType())
+                ->where('subject_id', $blueprint->user->id)
+                ->where('from_user_id', $blueprint->fromUser?->id)
+                ->delete();
+            $this->notifications->sync($blueprint, $recipients);
         } catch (\Throwable $e) {
-            // A notification failure must never block the decision.
+            // A notification failure must never block the workflow.
         }
+    }
+
+    private function notifyPending(User $applicant): void
+    {
+        $adminIds = DB::connection()->table('group_user')
+            ->where('group_id', 1)->pluck('user_id')->all();
+        $recipients = User::whereIn('id', array_unique([...$adminIds, $applicant->id]))->get()->all();
+        $this->notifyFresh(
+            new DatingCertBlueprint($applicant, 'pending', null, $applicant),
+            $recipients
+        );
+    }
+
+    private function withdrawPending(User $applicant): void
+    {
+        try {
+            DB::connection()->table('notifications')
+                ->where('type', DatingCertBlueprint::getType())
+                ->where('subject_id', $applicant->id)
+                ->where('from_user_id', $applicant->id)
+                ->delete();
+        } catch (\Throwable $e) {
+        }
+    }
+
+    private function notifyDecision(User $applicant, string $status, ?string $note, User $from): void
+    {
+        $this->withdrawPending($applicant);
+        $this->notifyFresh(
+            new DatingCertBlueprint($applicant, $status, $note, $from),
+            [$applicant]
+        );
+    }
+
+    private function materialDir(): string
+    {
+        return $this->paths->storage.'/dating-cert-materials';
+    }
+
+    /** Delete the stored material file (if any); metadata stays. */
+    private function deleteMaterialFile($row): void
+    {
+        if (! $row || empty($row->material_file ?? null)) {
+            return;
+        }
+        $path = $this->materialDir().'/'.basename((string) $row->material_file);
+        if (is_file($path)) {
+            @unlink($path);
+        }
+        DB::connection()->table('hooey_dating_certs')->where('id', $row->id)->update([
+            'material_file' => null,
+            'material_deleted_at' => Carbon::now(),
+        ]);
+    }
+
+    /**
+     * Validate + store an uploaded material image.
+     * Returns [storedName, originalName, mime, size] or an error code.
+     */
+    private function storeMaterial($file): array|string
+    {
+        if (! $this->on('material_enabled')) {
+            return 'material_disabled';
+        }
+        if ($file->getError() !== UPLOAD_ERR_OK) {
+            return 'material_upload_failed';
+        }
+        $size = (int) $file->getSize();
+        if ($size <= 0 || $size > $this->materialMaxBytes()) {
+            return 'material_too_large';
+        }
+        $tmp = $file->getStream()->getMetadata('uri');
+        $info = is_string($tmp) ? @getimagesize($tmp) : false;
+        $mime = $info['mime'] ?? null;
+        if (! $mime || ! isset(self::MATERIAL_MIMES[$mime])) {
+            return 'material_type_invalid';
+        }
+        $dir = $this->materialDir();
+        if (! is_dir($dir)) {
+            @mkdir($dir, 0700, true);
+        }
+        $name = bin2hex(random_bytes(16)).'.'.self::MATERIAL_MIMES[$mime];
+        try {
+            $file->moveTo($dir.'/'.$name);
+        } catch (\Throwable $e) {
+            return 'material_upload_failed';
+        }
+        @chmod($dir.'/'.$name, 0600);
+        $original = mb_substr((string) ($file->getClientFilename() ?? ''), 0, 200);
+
+        return [$name, $original !== '' ? $original : null, $mime, $size];
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
@@ -170,6 +306,10 @@ class DatingCertController implements RequestHandlerInterface
                 'is_certified_resident' => $this->isCertifiedResident($actor),
                 'is_single_certified' => $actor->isAdmin() || $this->inGroup($actor, $this->singleGroupId()),
                 'require_resident' => $this->on('require_resident'),
+                'material_enabled' => $this->on('material_enabled'),
+                'material_max_mb' => intdiv($this->materialMaxBytes(), 1024 * 1024),
+                'privacy_enabled' => $this->on('privacy_enabled'),
+                'tag_slug' => $this->get('tag_slug', 'dating') ?: 'dating',
                 'application' => $this->present($row),
             ]);
         }
@@ -190,25 +330,50 @@ class DatingCertController implements RequestHandlerInterface
             if ($row && $row->status === 'approved') {
                 return $this->error('already_approved', 409);
             }
+            // Optional material image, validated and stored before
+            // the row changes so a bad upload changes nothing.
+            $material = null;
+            $files = $request->getUploadedFiles();
+            $file = $files['material'] ?? null;
+            if ($file && $file->getError() !== UPLOAD_ERR_NO_FILE) {
+                $material = $this->storeMaterial($file);
+                if (is_string($material)) {
+                    return $this->error($material, 422);
+                }
+            }
             $now = Carbon::now();
+            $fields = [
+                'status' => 'pending',
+                'statement' => $statement !== '' ? $statement : null,
+                'review_note' => null,
+                'reviewed_by' => null,
+                'reviewed_at' => null,
+                'material_file' => $material[0] ?? null,
+                'material_original_name' => $material[1] ?? null,
+                'material_mime' => $material[2] ?? null,
+                'material_size' => $material[3] ?? null,
+                'material_uploaded_at' => $material ? $now : null,
+                'material_deleted_at' => null,
+                'updated_at' => $now,
+            ];
             if ($row) {
-                $db->table('hooey_dating_certs')->where('id', $row->id)->update([
-                    'status' => 'pending',
-                    'statement' => $statement !== '' ? $statement : null,
-                    'review_note' => null,
-                    'reviewed_by' => null,
-                    'reviewed_at' => null,
-                    'updated_at' => $now,
-                ]);
+                // A leftover file from a previous round (should not
+                // exist: decisions delete it) must not linger.
+                if (! empty($row->material_file ?? null)) {
+                    $old = $this->materialDir().'/'.basename((string) $row->material_file);
+                    if (is_file($old)) {
+                        @unlink($old);
+                    }
+                }
+                $db->table('hooey_dating_certs')->where('id', $row->id)->update($fields);
             } else {
                 $db->table('hooey_dating_certs')->insert([
                     'user_id' => $actor->id,
-                    'status' => 'pending',
-                    'statement' => $statement !== '' ? $statement : null,
                     'created_at' => $now,
-                    'updated_at' => $now,
+                    ...$fields,
                 ]);
             }
+            $this->notifyPending($actor);
 
             return new JsonResponse(['application' => $this->present($this->rowFor($actor->id))]);
         }
@@ -240,6 +405,27 @@ class DatingCertController implements RequestHandlerInterface
         if (! $row) {
             return $this->error('not_found', 404);
         }
+
+        // ---- admin: view material (authenticated, never public) ----
+        if (str_ends_with($path, '/material')) {
+            if (empty($row->material_file ?? null)) {
+                return $this->error('material_not_found', 404);
+            }
+            $filePath = $this->materialDir().'/'.basename((string) $row->material_file);
+            if (! is_file($filePath)) {
+                return $this->error('material_not_found', 404);
+            }
+            $stream = new Stream($filePath, 'r');
+
+            return new Response($stream, 200, [
+                'Content-Type' => $row->material_mime ?: 'application/octet-stream',
+                'Content-Length' => (string) filesize($filePath),
+                'Content-Disposition' => 'inline; filename="material.'.(self::MATERIAL_MIMES[$row->material_mime] ?? 'bin').'"',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-store',
+            ]);
+        }
+
         $applicant = User::find($row->user_id);
         if (! $applicant) {
             return $this->error('user_not_found', 404);
@@ -259,7 +445,8 @@ class DatingCertController implements RequestHandlerInterface
                 'updated_at' => $now,
             ]);
             $this->setSingleGroup($applicant->id, true);
-            $this->notify($applicant, 'approved', $note !== '' ? $note : null, $actor);
+            $this->deleteMaterialFile($row);
+            $this->notifyDecision($applicant, 'approved', $note !== '' ? $note : null, $actor);
         } elseif (str_ends_with($path, '/reject')) {
             if ($note === '') {
                 return $this->error('note_required', 422);
@@ -272,7 +459,8 @@ class DatingCertController implements RequestHandlerInterface
                 'updated_at' => $now,
             ]);
             $this->setSingleGroup($applicant->id, false);
-            $this->notify($applicant, 'rejected', $note, $actor);
+            $this->deleteMaterialFile($row);
+            $this->notifyDecision($applicant, 'rejected', $note, $actor);
         } elseif (str_ends_with($path, '/revoke')) {
             $db->table('hooey_dating_certs')->where('id', $id)->update([
                 'status' => 'revoked',
@@ -282,7 +470,8 @@ class DatingCertController implements RequestHandlerInterface
                 'updated_at' => $now,
             ]);
             $this->setSingleGroup($applicant->id, false);
-            $this->notify($applicant, 'revoked', $note !== '' ? $note : null, $actor);
+            $this->deleteMaterialFile($row);
+            $this->notifyDecision($applicant, 'revoked', $note !== '' ? $note : null, $actor);
         } else {
             return $this->error('unknown_action', 404);
         }

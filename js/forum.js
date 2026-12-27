@@ -16,6 +16,12 @@
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
     });
   }
+  function apiForm(path, formData) {
+    return fetch(path, { method: 'POST', headers: { 'X-CSRF-Token': csrf() }, body: formData })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
+      });
+  }
   var STATUS = { pending: '待审核', approved: '已通过', rejected: '已驳回', revoked: '已撤销' };
   var CSS = '.dc-wrap{max-width:760px;margin:0 auto;padding:16px}'
     + '.dc-card{border:1px solid var(--control-bg,#e3e8ea);border-radius:10px;padding:16px;margin:0 0 14px;background:var(--body-bg,#fff);color:var(--text-color,#222)}'
@@ -29,7 +35,10 @@
     + '.dc-textarea{width:100%;box-sizing:border-box;border:1px solid var(--control-bg,#d8dee2);border-radius:6px;padding:8px;background:var(--body-bg,#fff);color:var(--text-color,#222);font-size:14px}'
     + '.dc-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--control-bg,#eee)}'
     + '.dc-row:first-of-type{border-top:none}.dc-spacer{flex:1}'
-    + '.dc-msg{margin-top:8px;font-size:14px}';
+    + '.dc-msg{margin-top:8px;font-size:14px}'
+    + '.dc-input{border:1px solid var(--control-bg,#d8dee2);border-radius:6px;padding:5px 8px;background:var(--body-bg,#fff);color:var(--text-color,#222);font-size:14px}'
+    + '.dc-privacy-row{border:1px solid var(--control-bg,#e3e8ea);border-radius:8px;padding:12px;margin:0 0 10px}'
+    + '.dc-flex{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}';
 
   function renderPage(root) {
     if (!document.getElementById('dc-style')) {
@@ -50,10 +59,12 @@
       var html = '<div class="dc-card"><h2>单身认证</h2>'
         + '<p class="dc-note">单身姻缘板块仅认证住户并通过单身认证的邻居可见、可发帖。</p>';
       if (d.is_single_certified && appRow && appRow.status === 'approved') {
-        html += '<p><span class="dc-badge">已通过</span> 你可以进入 <a href="/t/dating">单身姻缘</a> 板块。</p>';
+        html += '<p><span class="dc-badge">已通过</span> 你可以进入 <a href="/t/' + esc(d.tag_slug || 'dating') + '">单身姻缘</a> 板块。</p>';
+        if (appRow.material_deleted_at) html += '<p class="dc-note">审核材料已删除。</p>';
       } else if (appRow && appRow.status === 'pending') {
         html += '<p><span class="dc-badge">待审核</span> 申请已提交，等待管理员审核，结果会站内通知你。</p>';
         if (appRow.statement) html += '<p class="dc-note">申请说明：' + esc(appRow.statement) + '</p>';
+        if (appRow.has_material) html += '<p class="dc-note">已上传审核材料，仅管理员可见，审核结束后自动删除。</p>';
       } else {
         if (appRow && (appRow.status === 'rejected' || appRow.status === 'revoked')) {
           html += '<p><span class="dc-badge">' + STATUS[appRow.status] + '</span>'
@@ -62,12 +73,24 @@
         if (d.require_resident && !d.is_certified_resident) {
           html += '<p>需先完成房屋认证（认证住户）后才能申请。去 <a href="/my-houses">我的房屋</a> 查看认证状态。</p>';
         } else {
-          html += '<p><textarea class="dc-textarea" id="dc-statement" rows="3" maxlength="1000" placeholder="申请说明（选填）：简单介绍一下自己"></textarea></p>'
-            + '<p><button class="dc-btn dc-btn-primary" id="dc-apply">' + (appRow ? '重新申请' : '提交申请') + '</button></p>'
+          html += '<p><textarea class="dc-textarea" id="dc-statement" rows="3" maxlength="1000" placeholder="申请说明（选填）：简单介绍一下自己"></textarea></p>';
+          if (d.material_enabled) {
+            html += '<p class="dc-note">婚姻证明材料（选填，自愿上传）：如支付宝婚姻/结婚证查询截图。'
+              + '请先遮住身份证号、结婚证号等号码，只保留姓名、婚姻状态和日期。'
+              + '材料仅管理员审核时可见，审核结束（通过/驳回/撤销）后自动删除文件。'
+              + '支持 JPG/PNG/WebP 图片，最大 ' + (d.material_max_mb || 5) + 'MB。</p>'
+              + '<p><input type="file" id="dc-material" accept="image/jpeg,image/png,image/webp"></p>';
+          }
+          html += '<p><button class="dc-btn dc-btn-primary" id="dc-apply">' + (appRow ? '重新申请' : '提交申请') + '</button></p>'
             + '<div class="dc-msg" id="dc-msg"></div>';
         }
       }
       html += '</div>';
+      if (d.privacy_enabled) {
+        html += '<div class="dc-card"><h3>我的单身姻缘帖隐私设置</h3>'
+          + '<p class="dc-note">默认仅认证住户可见，联系方式默认隐藏。逐帖设置：</p>'
+          + '<div id="dc-privacy-list">加载中…</div></div>';
+      }
       if (d.is_admin) {
         html += '<div class="dc-card"><h3>单身认证审核</h3><div id="dc-admin-list">加载中…</div></div>';
       }
@@ -78,7 +101,18 @@
         applyBtn.onclick = function () {
           applyBtn.disabled = true;
           var statement = root.querySelector('#dc-statement').value;
-          api('POST', '/api/hooey/dating-cert/apply', { statement: statement }).then(function (r) {
+          var fileInput = root.querySelector('#dc-material');
+          var file = fileInput && fileInput.files && fileInput.files[0];
+          var send;
+          if (file) {
+            var fd = new FormData();
+            fd.append('statement', statement);
+            fd.append('material', file);
+            send = apiForm('/api/hooey/dating-cert/apply', fd);
+          } else {
+            send = api('POST', '/api/hooey/dating-cert/apply', { statement: statement });
+          }
+          send.then(function (r) {
             if (r.ok) { renderPage(root); return; }
             applyBtn.disabled = false;
             var detail = r.j && r.j.errors && r.j.errors[0] && r.j.errors[0].detail;
@@ -86,12 +120,58 @@
               detail === 'resident_required' ? '需先完成房屋认证。'
               : detail === 'already_pending' ? '申请已在审核中。'
               : detail === 'already_approved' ? '你已通过单身认证。'
+              : detail === 'material_too_large' ? '材料图片太大了，请压缩后重试。'
+              : detail === 'material_type_invalid' ? '材料只支持 JPG/PNG/WebP 图片。'
+              : detail === 'material_disabled' ? '材料上传已关闭，可去掉材料直接提交。'
+              : detail === 'material_upload_failed' ? '材料上传失败，请重试。'
               : '提交失败，请重试。';
           });
         };
       }
 
+      if (d.privacy_enabled) loadPrivacy(root, d.tag_slug || 'dating');
       if (d.is_admin) loadAdmin(root);
+    });
+  }
+
+  function loadPrivacy(root, tagSlug) {
+    var box = root.querySelector('#dc-privacy-list');
+    if (!box) return;
+    api('GET', '/api/hooey/dating-privacy/mine').then(function (res) {
+      if (!res.ok) { box.textContent = '加载失败。'; return; }
+      var items = (res.j.data && res.j.data.items) || [];
+      if (!items.length) {
+        box.innerHTML = '<p>暂无单身姻缘帖。<a href="/t/' + esc(tagSlug) + '">去单身姻缘发帖 →</a></p>';
+        return;
+      }
+      box.innerHTML = items.map(function (it) {
+        return '<div class="dc-privacy-row" data-id="' + it.discussion_id + '">'
+          + '<a href="/d/' + it.discussion_id + (it.slug ? '-' + esc(it.slug) : '') + '">' + esc(it.title) + '</a>'
+          + '<div class="dc-flex">'
+          + '<label>可见范围 <select class="dc-input dc-p-vis">'
+          + '<option value="certified"' + (it.visibility !== 'public' ? ' selected' : '') + '>仅认证住户</option>'
+          + '<option value="public"' + (it.visibility === 'public' ? ' selected' : '') + '>公开</option></select></label>'
+          + '<label><input type="checkbox" class="dc-p-show"' + (it.show_contact ? ' checked' : '') + '> 显示联系方式</label>'
+          + '<input class="dc-input dc-p-contact" maxlength="200" placeholder="联系方式" style="flex:1;min-width:160px" value="' + esc(it.contact || '') + '">'
+          + '<button class="dc-btn dc-p-save" type="button">保存隐私</button>'
+          + '<span class="dc-note dc-p-msg"></span>'
+          + '</div></div>';
+      }).join('');
+      box.querySelectorAll('.dc-privacy-row').forEach(function (rowEl) {
+        var btn = rowEl.querySelector('.dc-p-save');
+        btn.onclick = function () {
+          btn.disabled = true;
+          api('POST', '/api/hooey/dating-privacy/' + rowEl.getAttribute('data-id'), {
+            visibility: rowEl.querySelector('.dc-p-vis').value,
+            show_contact: rowEl.querySelector('.dc-p-show').checked,
+            contact: rowEl.querySelector('.dc-p-contact').value.trim(),
+          }).then(function (r) {
+            btn.disabled = false;
+            rowEl.querySelector('.dc-p-msg').textContent = r.ok ? '已保存'
+              : ((r.j.errors && r.j.errors[0] && r.j.errors[0].detail) || '保存失败。');
+          });
+        };
+      });
     });
   }
 
@@ -115,6 +195,14 @@
           + (a.is_certified_resident ? '<span class="dc-note">认证住户</span>' : '<span class="dc-note">未认证住户</span>')
           + '<span class="dc-spacer"></span>' + actions
           + (a.statement ? '<div style="flex-basis:100%" class="dc-note">说明：' + esc(a.statement) + '</div>' : '')
+          + (a.has_material
+            ? '<div style="flex-basis:100%" class="dc-note">审核材料：<a href="/api/hooey/dating-cert/admin/' + a.id + '/material" target="_blank" rel="noopener">查看材料</a>'
+              + (a.material_original_name ? '（' + esc(a.material_original_name) + '）' : '')
+              + '，审核后自动删除</div>'
+            : (a.material_deleted_at
+              ? '<div style="flex-basis:100%" class="dc-note">审核材料已删除'
+                + (a.material_original_name ? '（' + esc(a.material_original_name) + '）' : '') + '</div>'
+              : ''))
           + (a.review_note ? '<div style="flex-basis:100%" class="dc-note">审核备注：' + esc(a.review_note) + '</div>' : '')
           + '</div>';
       }).join('');
@@ -140,6 +228,105 @@
     });
   }
 
+  // Dating-board privacy card + posting hint (unified here in
+  // 1.0.7; previously in residences). Server-side visibility
+  // scoping is the enforcement; this only shows state/controls to
+  // viewers who may already see the discussion.
+  function initDatingPrivacy() {
+    var currentId = null;
+    var data = null;
+    var status = null;
+    function discussionId() {
+      var mm = window.location.pathname.match(/^\/d\/(\d+)(?:[-/]|$)/);
+      return mm ? parseInt(mm[1], 10) : null;
+    }
+    function render() {
+      document.querySelectorAll('.Composer').forEach(function (box) {
+        if (box.querySelector('.hooey-dating-hint')) return;
+        if ((box.textContent || '').indexOf('单身姻缘') !== -1) {
+          var hint = document.createElement('div');
+          hint.className = 'hooey-dating-hint';
+          hint.style.cssText = 'padding:8px 12px;font-size:13px;color:var(--muted-color)';
+          hint.textContent = '单身姻缘帖默认仅认证住户可见，联系方式默认隐藏；发帖后可在帖内改可见范围并开启联系方式。';
+          box.appendChild(hint);
+        }
+      });
+      var id = discussionId();
+      var old = document.getElementById('hooey-dating-card');
+      if (!id || !data || data.discussion_id !== id || !data.is_dating || data.enabled === false) {
+        if (old) old.remove();
+        if (status && status.enabled &&
+            window.location.pathname === '/t/' + (status.tag_slug || 'dating')) {
+          var host = document.querySelector('.IndexPage-toolbar, .DiscussionList');
+          if (host && !document.getElementById('hooey-dating-tag-hint')) {
+            var hint2 = document.createElement('div');
+            hint2.id = 'hooey-dating-tag-hint';
+            hint2.style.cssText = 'padding:12px;font-size:14px;border:1px solid var(--control-bg,#e3e8ea);border-left:4px solid #c2417a;border-radius:8px;margin:0 0 14px';
+            var note = status.is_certified
+              ? '单身姻缘隐私：默认仅认证住户可见，联系方式默认隐藏。'
+              : (status.logged_in ? '单身姻缘仅认证住户可见，请先完成房屋认证。' : '单身姻缘仅认证住户可见，请先登录并完成房屋认证。');
+            hint2.innerHTML = esc(note) + ' <a href="/dating-cert">我的单身姻缘帖隐私设置 →</a>';
+            host.parentNode.insertBefore(hint2, host);
+          }
+        }
+        return;
+      }
+      var host2 = document.querySelector('.DiscussionPage-stream .PostStream') || document.querySelector('.PostStream');
+      if (!host2 || !host2.parentNode) return;
+      var label = data.visibility === 'public' ? '公开' : '仅认证住户可见';
+      var html = '<div style="border:1px solid var(--control-bg,#e3e8ea);border-left:4px solid #c2417a;border-radius:8px;padding:10px 14px;margin:0 0 14px">'
+        + '<strong>单身姻缘</strong> <span>' + label + '</span>'
+        + (data.contact ? ' <span>联系方式：' + esc(data.contact) + '</span>' : ' <span>联系方式未公开</span>');
+      if (data.can_edit) {
+        html += '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">'
+          + '<label>可见范围 <select id="hooey-dating-visibility">'
+          + '<option value="certified"' + (data.visibility !== 'public' ? ' selected' : '') + '>仅认证住户</option>'
+          + '<option value="public"' + (data.visibility === 'public' ? ' selected' : '') + '>公开</option></select></label>'
+          + '<label><input type="checkbox" id="hooey-dating-show"' + (data.show_contact ? ' checked' : '') + '> 显示联系方式</label>'
+          + '<input id="hooey-dating-contact" maxlength="200" placeholder="联系方式" value="' + esc(data.contact || '') + '">'
+          + '<button type="button" class="Button" id="hooey-dating-save">保存隐私</button></div>';
+      }
+      html += '</div>';
+      var root = document.getElementById('hooey-dating-card');
+      if (!root) {
+        root = document.createElement('div');
+        root.id = 'hooey-dating-card';
+        host2.parentNode.insertBefore(root, host2);
+      }
+      if (root.dataset.html !== html) {
+        root.innerHTML = html;
+        root.dataset.html = html;
+        var save = document.getElementById('hooey-dating-save');
+        if (save) save.addEventListener('click', function () {
+          api('POST', '/api/hooey/dating-privacy/' + id, {
+            visibility: document.getElementById('hooey-dating-visibility').value || 'certified',
+            show_contact: !!document.getElementById('hooey-dating-show').checked,
+            contact: (document.getElementById('hooey-dating-contact').value || '').trim(),
+          }).then(function (r) {
+            if (r.ok) { data = r.j.data; render(); }
+            else window.alert((r.j.errors && r.j.errors[0] && r.j.errors[0].detail) || '保存失败。');
+          });
+        });
+      }
+    }
+    function tick() {
+      var id = discussionId();
+      if (id !== currentId) {
+        currentId = id;
+        data = null;
+        if (id) api('GET', '/api/hooey/dating-privacy/' + id).then(function (r) {
+          data = r.ok ? r.j.data : null; render();
+        });
+      }
+      render();
+    }
+    api('GET', '/api/hooey/dating-privacy/status').then(function (r) {
+      status = r.ok ? r.j.data : null; render();
+    });
+    tick();
+    new MutationObserver(tick).observe(document.body, { childList: true, subtree: true });
+  }
+
   try {
     var reg = window.flarum && window.flarum.reg;
     var appMod = reg && reg.get('core', 'forum/app');
@@ -148,6 +335,7 @@
     var BaseComponent = compMod && (compMod.default || compMod);
     if (flarumApp && flarumApp.initializers && BaseComponent) {
       flarumApp.initializers.add('leungking-dating-cert', function () {
+        try { initDatingPrivacy(); } catch (e) { /* never break boot */ }
         class DatingCertPage extends BaseComponent {
           view() {
             return window.m('div', {
@@ -188,7 +376,8 @@
               href() { return '/dating-cert'; }
               content() {
                 var data = this.attrs.notification.data() || {};
-                var text = data.status === 'approved' ? '单身认证已通过，可以进入单身姻缘板块了'
+                var text = data.status === 'pending' ? '单身认证申请待审核'
+                  : data.status === 'approved' ? '单身认证已通过，可以进入单身姻缘板块了'
                   : data.status === 'rejected' ? '单身认证申请被驳回'
                   : data.status === 'revoked' ? '单身认证已被撤销'
                   : '单身认证状态更新';
@@ -196,6 +385,9 @@
               }
               excerpt() {
                 var data = this.attrs.notification.data() || {};
+                if (data.status === 'pending') {
+                  return data.applicant_name ? '申请人：' + data.applicant_name : null;
+                }
                 return data.note || null;
               }
             }

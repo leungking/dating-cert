@@ -32,6 +32,7 @@ class DatingCertBlueprint implements BlueprintInterface, AlertableInterface
         return [
             'status' => $this->status,
             'note' => $this->note,
+            'applicant_name' => $this->user->display_name,
         ];
     }
 
