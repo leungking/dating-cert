@@ -30,18 +30,16 @@ residents-only dating board.
   Rejecting a partnered report restores the approved single
   state; a partnered member may re-apply as single, and approval
   restores group membership and post visibility.
-- Dating-board privacy lives here too: posts are visible only to
-  single-certified members / admins / the author — there is no
-  visibility choice (never public, never merely
-  certified-resident). Only the contact toggle remains: contact
-  details stay hidden until the author enables them, managed per
-  post in the post itself and in the "我的单身姻缘帖隐私设置"
-  section on `/dating-cert`.
+- Dating posts are single-certified only: no visibility choice,
+  no in-post privacy card and no separate contact setting. The
+  new-topic composer on the dating board offers a one-tap post
+  template (current situation + more introduction, contact line
+  included in the text).
 - Admin page tabs: certified users, application/review records
   (status filter, applicant, time, reviewer, reason, material
   state; every apply/approve/reject/revoke is appended to a
   history table) and settings (enable/disable, board slug,
   resident group name, single-certified group name, require
-  certified resident, privacy on/off and material size limit).
+  certified resident and material size limit).
 
 MIT license.

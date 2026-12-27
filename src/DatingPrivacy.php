@@ -43,7 +43,9 @@ class DatingPrivacy
     }
     public function enabled(): bool
     {
-        return $this->get('privacy_enabled', '1') !== '0';
+        // Visibility rules are always on; there is no privacy
+        // setting, card or contact toggle any more.
+        return true;
     }
     public function tagSlug(): string
     {

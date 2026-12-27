@@ -375,7 +375,6 @@ class DatingCertController implements RequestHandlerInterface
                 'require_resident' => $this->on('require_resident'),
                 'material_required' => true,
                 'material_max_mb' => intdiv($this->materialMaxBytes(), 1024 * 1024),
-                'privacy_enabled' => $this->on('privacy_enabled'),
                 'tag_slug' => $this->get('tag_slug', 'dating') ?: 'dating',
                 'application' => $this->present($row),
             ]);

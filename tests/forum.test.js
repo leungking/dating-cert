@@ -24,8 +24,6 @@ async function scenario(me, mineItems) {
     calls.push({ path, method: (opts && opts.method) || 'GET', body: opts && opts.body });
     let j = {};
     if (path.includes('/dating-cert/me')) j = me;
-    else if (path.includes('/dating-privacy/mine')) j = { data: { items: mineItems } };
-    else if (path.includes('/dating-privacy/status')) j = { data: { enabled: true, tag_slug: 'dating' } };
     else if (path.includes('/admin/list')) j = { applications: [] };
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(j) });
   };
@@ -63,7 +61,7 @@ async function scenario(me, mineItems) {
 const baseMe = {
   is_admin: false, is_certified_resident: true, is_single_certified: false,
   require_resident: true, material_required: true, material_max_mb: 5,
-  privacy_enabled: true, tag_slug: 'dating', application: null,
+  tag_slug: 'dating', application: null,
 };
 
 (async () => {
@@ -101,16 +99,31 @@ const baseMe = {
   check('no-file submit blocked with message', s.w.document.getElementById('dc-msg').textContent.includes('请上传婚姻证明材料')
     && !s.calls.some(c => c.path.includes('/apply')));
 
-  // Privacy card: hidden with no posts.
-  const card = s.w.document.getElementById('dc-privacy-card');
-  check('privacy card hidden when no posts', !!card && card.style.display === 'none');
+  // No privacy card / contact setting anywhere on the page.
+  check('no privacy card', !s.html().includes('隐私设置') && !s.html().includes('显示联系方式'));
 
-  // Privacy card: shown with a post.
-  s = await scenario(baseMe, [{ discussion_id: 9, slug: 'x', title: '帖一', visibility: 'certified', show_contact: false, contact: '' }]);
-  const card2 = s.w.document.getElementById('dc-privacy-card');
-  check('privacy card shown with post', !!card2 && card2.style.display !== 'none' && s.html().includes('帖一'));
-  check('no visibility choice, contact only', !s.html().includes('可见范围') && !s.html().includes('公开')
-    && s.html().includes('显示联系方式'));
+  // Template bar: new-topic composer with dating tag selected.
+  const composer = s.w.document.createElement('div');
+  composer.className = 'Composer';
+  composer.innerHTML = '<div class="Composer-title"><input placeholder="标题"></div>'
+    + '<span class="TagLabel">单身姻缘</span><textarea></textarea>';
+  s.w.document.body.appendChild(composer);
+  await sleep(50);
+  const tplBtn = composer.querySelector('.hooey-dating-template-btn');
+  check('template bar shown for dating new topic', !!tplBtn && tplBtn.textContent === '插入模板');
+  if (tplBtn) {
+    tplBtn.click();
+    const ta = composer.querySelector('textarea');
+    check('template inserted', ta.value.includes('【当前情况】') && ta.value.includes('年龄：')
+      && ta.value.includes('【更多介绍】') && ta.value.includes('希望对方：') && ta.value.includes('联系方式：'));
+    tplBtn.click();
+    check('template not duplicated', ta.value.split('【当前情况】').length === 2);
+  }
+  // Other board: bar removed.
+  composer.querySelector('.TagLabel').textContent = '邻里茶话';
+  composer.appendChild(s.w.document.createElement('span'));
+  await sleep(50);
+  check('template bar removed on other board', !composer.querySelector('.hooey-dating-template'));
 
   // Approved member: partnered option enabled; choosing it makes
   // material optional and shows the consequence hint.
@@ -139,10 +152,10 @@ const baseMe = {
     is_partnered: true,
     application: { status: 'partnered', apply_type: 'partnered' },
   });
-  s = await scenario(partneredMe, [{ discussion_id: 7, slug: 'y', title: '我的帖', visibility: 'certified', show_contact: false, contact: '' }]);
+  s = await scenario(partneredMe, []);
   check('partnered notice + reapply single', s.html().includes('已脱单')
     && s.html().includes('仍可查看自己的帖子') && s.html().includes('重新申请单身认证')
-    && s.html().includes('我的帖'));
+    && !s.html().includes('隐私设置'));
 
   console.log(failures ? `\n${failures} FAILURES` : '\nALL OK');
   process.exit(failures ? 1 : 0);

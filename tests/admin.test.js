@@ -72,7 +72,7 @@ const data = {
   eval(code.replace('module.exports = {};', ''));
   app._init();
 
-  check('settings still registered', registryCalls.filter(c => c[0] === 'setting').length === 7);
+  check('settings still registered', registryCalls.filter(c => c[0] === 'setting').length === 6);
   const Page = (registryCalls.find(c => c[0] === 'page') || [])[1];
   check('custom admin page registered', !!Page);
 
