@@ -1,1 +1,27 @@
-{"autoload":{"psr-4":{"Hooey\\DatingCert\\":"src/"}},"description":"Single-status certification for a residents-only dating board: certified residents apply, admins approve or reject with a reason, in-site notifications, re-apply after rejection. Only approved members can view and post in the board; everyone else sees just the board name with a lock.","extra":{"flarum-extension":{"icon":{"backgroundColor":"#b0526b","color":"#ffffff","name":"fas fa-heart"},"title":"单身认证"}},"license":"MIT","name":"leungking/dating-cert","require":{"flarum/core":"^2.1","flarum/tags":"^2.1","php":"^8.3"},"type":"flarum-extension","version":"1.0.0"}
+{
+  "autoload": {
+    "psr-4": {
+      "Hooey\\DatingCert\\": "src/"
+    }
+  },
+  "description": "Single-status certification for a residents-only dating board: certified residents apply, admins approve or reject with a reason, in-site notifications, re-apply after rejection. Only approved members can view and post in the board; everyone else sees just the board name with a lock.",
+  "extra": {
+    "flarum-extension": {
+      "icon": {
+        "backgroundColor": "#b0526b",
+        "color": "#ffffff",
+        "name": "fas fa-heart"
+      },
+      "title": "lk 单身认证"
+    }
+  },
+  "license": "MIT",
+  "name": "leungking/dating-cert",
+  "require": {
+    "flarum/core": "^2.1",
+    "flarum/tags": "^2.1",
+    "php": "^8.3"
+  },
+  "type": "flarum-extension",
+  "version": "1.0.1"
+}
