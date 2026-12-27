@@ -233,7 +233,7 @@
         var bar = document.createElement('div');
         bar.className = 'hooey-dating-template';
         bar.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:13px';
-        bar.innerHTML = '<span>单身姻缘发帖模板</span>'
+        bar.innerHTML = '<span>固定模板：自身情况必填，更多介绍可空</span>'
           + '<button type="button" class="Button Button--primary hooey-dating-template-btn">插入模板</button>';
         composer.insertBefore(bar, composer.firstChild);
         bar.querySelector('.hooey-dating-template-btn').addEventListener('click', function () {
@@ -245,6 +245,38 @@
           }
           textarea.focus();
         });
+        if (!composer.dataset.dcTemplateGuard) {
+          composer.dataset.dcTemplateGuard = '1';
+          composer.addEventListener('click', function (ev) {
+            var btn = ev.target.closest && ev.target.closest('.Composer-submit, button[type="submit"]');
+            if (!btn || btn.classList.contains('hooey-dating-template-btn')) return;
+            var barEl = composer.querySelector('.hooey-dating-template');
+            if (!barEl) return; // not a dating new topic
+            var textarea = composer.querySelector('textarea');
+            var content = textarea ? textarea.value : '';
+            var missing = [];
+            ['年龄', '身高', '工作', '住房', '婚姻状况'].forEach(function (field) {
+              var m = content.match(new RegExp('^' + field + '[：:]\\s*(.+)$', 'm'));
+              if (content.indexOf('【当前情况】') === -1 || !m || !m[1].trim()
+                  || ((field === '年龄' || field === '身高') && !/\d/.test(m[1]))) {
+                missing.push(field);
+              }
+            });
+            if (missing.length) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              var msg = barEl.querySelector('.hooey-dating-template-msg');
+              if (!msg) {
+                msg = document.createElement('span');
+                msg.className = 'hooey-dating-template-msg';
+                msg.style.cssText = 'color:#b0526b;font-weight:600';
+                barEl.appendChild(msg);
+              }
+              msg.textContent = '请填完自身情况：' + missing.join('、');
+              if (textarea) textarea.focus();
+            }
+          }, true);
+        }
       });
     }
     tick();

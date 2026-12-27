@@ -6,6 +6,7 @@ use Flarum\Post\Post;
 use Hooey\DatingCert\Access\ScopeDatingDiscussionVisibility;
 use Hooey\DatingCert\Access\ScopeDatingPostVisibility;
 use Hooey\DatingCert\Controller\DatingCertController;
+use Hooey\DatingCert\Listener\ValidateDatingTemplate;
 use Hooey\DatingCert\Notification\DatingCertBlueprint;
 
 return [
@@ -41,6 +42,10 @@ return [
         ->post('/hooey/dating-cert/admin/{id}/approve', 'hooey.dating-cert.admin.approve', DatingCertController::class)
         ->post('/hooey/dating-cert/admin/{id}/reject', 'hooey.dating-cert.admin.reject', DatingCertController::class)
         ->post('/hooey/dating-cert/admin/{id}/revoke', 'hooey.dating-cert.admin.revoke', DatingCertController::class),
+
+    (new Extend\Event())
+        ->listen(\Flarum\Discussion\Event\Saving::class, [ValidateDatingTemplate::class, 'discussionSaving'])
+        ->listen(\Flarum\Post\Event\Saving::class, [ValidateDatingTemplate::class, 'postSaving']),
 
     // Closures, not class-strings: core wraps class-string scopers in
     // a by-reference variadic closure, which fatals when a caller

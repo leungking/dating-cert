@@ -118,6 +118,18 @@ const baseMe = {
       && ta.value.includes('【更多介绍】') && ta.value.includes('希望对方：') && ta.value.includes('联系方式：'));
     tplBtn.click();
     check('template not duplicated', ta.value.split('【当前情况】').length === 2);
+    // Mandatory fields: submit blocked while unfilled.
+    const submit = s.w.document.createElement('button');
+    submit.className = 'Composer-submit'; submit.textContent = '发布';
+    let submitted = 0;
+    submit.addEventListener('click', () => submitted++);
+    composer.appendChild(submit);
+    submit.click();
+    check('submit blocked when required fields empty', submitted === 0
+      && composer.textContent.includes('请填完自身情况'));
+    ta.value = '【当前情况】\n年龄：30\n身高：170\n工作：工程师\n住房：自有\n婚姻状况：未婚\n\n【更多介绍】\n性格与爱好：\n希望对方：\n联系方式：\n';
+    submit.click();
+    check('submit allowed when required filled, optional empty', submitted === 1);
   }
   // Other board: bar removed.
   composer.querySelector('.TagLabel').textContent = '邻里茶话';

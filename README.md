@@ -34,7 +34,10 @@ residents-only dating board.
   no in-post privacy card and no separate contact setting. The
   new-topic composer on the dating board offers a one-tap post
   template (current situation + more introduction, contact line
-  included in the text).
+  included in the text). The template is mandatory: 年龄 / 身高 /
+  工作 / 住房 / 婚姻状况 must be filled (validated in the
+  composer and again server-side on create and first-post edit;
+  admins exempt), while 更多介绍 may be left empty.
 - Admin page tabs: certified users, application/review records
   (status filter, applicant, time, reviewer, reason, material
   state; every apply/approve/reject/revoke is appended to a
