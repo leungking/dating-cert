@@ -21,6 +21,9 @@ return [
         ->default('leungking-dating-cert.single_group', '单身认证')
         ->default('leungking-dating-cert.require_resident', '1'),
 
+    (new Extend\User())
+        ->registerPreference('notify_datingCert_alert', 'boolval', true),
+
     (new Extend\Notification())
         ->type(DatingCertBlueprint::class, ['alert']),
 
